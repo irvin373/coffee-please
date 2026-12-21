@@ -1,1 +1,18 @@
-# coffee-please
+# Coffee Please
+
+Mobile-first guest ordering and host queue monorepo (`apps/guest`, `apps/admin`) with shared packages (`packages/domain`, `packages/ui`, `packages/server`).
+
+## Local workspace commands
+
+- `pnpm install` — install workspace dependencies
+- `pnpm build:guest` / `pnpm build:admin` — build each Next.js app independently
+- `pnpm typecheck` — run TypeScript checks across all packages and apps
+- `pnpm test` — run Vitest and React Testing Library suites across all packages and apps
+- `pnpm test:e2e` — run Playwright smoke checks against both built apps in separate browser contexts
+- `pnpm verify:boundaries` — check architectural import and env boundaries
+- `pnpm verify:fanout` — verify shared package changes schedule both apps' check sets in Turborepo
+- `pnpm verify:secrets` — verify no server-only markers or secret values appear in `.next/static` browser output and shared UI CSS utilities are emitted
+- `pnpm verify:secrets:canary` — rebuild both apps directly with synthetic canary server secrets in process env and verify zero leakage into `.next/static`
+- `pnpm check` — run all static, unit, component, build, fan-out, and secret-isolation checks
+
+See [docs/README.md](docs/README.md) and [docs/epics.md](docs/epics.md) for the architecture and Phase 4 delivery roadmap.
