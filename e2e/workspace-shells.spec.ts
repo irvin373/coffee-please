@@ -28,7 +28,7 @@ test("renders guest and admin shells independently in separate browser contexts"
       await expect(
         guestPage.getByRole("heading", { level: 1, name: "Carta de hoy" }),
       ).toBeVisible();
-      await expect(guestPage.getByText("Servicio cerrado")).toBeVisible();
+      await expect(guestPage.getByText("Servicio abierto")).toBeVisible();
 
       const guestOverflow = await guestPage.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,
