@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
     }
   },
   "scripts": {
@@ -18,10 +22,13 @@
   },
   "dependencies": {
     "@coffee-please/domain": "workspace:*",
+    "pg": "^8.23.1",
     "server-only": "^0.0.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@types/node": "^22.15.0",
+    "@types/pg": "^8.23.1",
     "typescript": "^5.8.0",
     "vitest": "^3.2.0"
   }
