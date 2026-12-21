@@ -14,6 +14,8 @@
     "@coffee-please/domain": "workspace:*",
     "@coffee-please/server": "workspace:*",
     "@coffee-please/ui": "workspace:*",
+    "@supabase/ssr": "0.12.7",
+    "@supabase/supabase-js": "2.118.0",
     "next": "^15.5.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
