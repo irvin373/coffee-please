@@ -1,5 +1,6 @@
 "use client";
 
+import type { GuestOrderView } from "@coffee-please/server";
 import {
   DRINK_KEYS,
   ICE_LEVELS,
@@ -43,12 +44,16 @@ import {
   useRef,
   useState,
 } from "react";
+import { GuestCheckout, useGuestCheckout } from "./guest-checkout";
+import { GuestTracking } from "./guest-tracking";
 
 export interface GuestShellProps {
   serviceStatus?: ServiceStatus;
   drinkCount?: number;
   availability?: Partial<Record<DrinkKey, boolean>>;
   initialRecipeKey?: DrinkKey;
+  checkoutEnabled?: boolean;
+  initialOrderId?: string;
 }
 
 const TEMPERATURE_OPTIONS: readonly SegmentedRadioOption<DrinkTemperature>[] = [
@@ -83,8 +88,16 @@ export function GuestShell({
   drinkCount = DRINK_KEYS.length,
   availability = {},
   initialRecipeKey = "latte",
+  checkoutEnabled = true,
+  initialOrderId,
 }: GuestShellProps) {
-  const [view, setView] = useState<"menu" | "cart">("menu");
+  const [view, setView] = useState<"menu" | "cart" | "tracking">(
+    initialOrderId ? "tracking" : "menu",
+  );
+  const [tracking, setTracking] = useState<{
+    orderId: string;
+    initialOrder?: GuestOrderView;
+  } | null>(() => initialOrderId ? { orderId: initialOrderId } : null);
   const [selectedKey, setSelectedKey] = useState<DrinkKey>(initialRecipeKey);
   const [customization, setCustomization] = useState<DrinkCustomization>(() =>
     getDefaultCustomization(initialRecipeKey),
@@ -92,6 +105,12 @@ export function GuestShell({
   const [cart, setCart] = useState<LocalCartItem[]>([]);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [sweetnessGrainBurst, setSweetnessGrainBurst] = useState(0);
+  const checkout = useGuestCheckout((order) => {
+    window.history.replaceState(null, "", `/?${new URLSearchParams({ pedido: order.id })}`);
+    setTracking({ orderId: order.id, initialOrder: order });
+    setCart([]);
+    setView("tracking");
+  });
 
   const nextCartSeqRef = useRef(1);
   const hasMountedViewRef = useRef(false);
@@ -193,6 +212,10 @@ export function GuestShell({
   }
 
   function startBrowsingNewDrink() {
+    if (view === "tracking") {
+      window.history.replaceState(null, "", "/");
+      setTracking(null);
+    }
     setEditingItemId(null);
     setCustomization(getDefaultCustomization(selectedKey));
     setView("menu");
@@ -284,11 +307,13 @@ export function GuestShell({
 
   const statusLabel = `Servicio ${SERVICE_STATUS_LABELS_ES[serviceStatus].toLowerCase()}`;
   const pageTitle =
-    view === "cart"
-      ? "Tu pedido"
-      : editingItemId !== null
-        ? "Editar bebida"
-        : "Carta de hoy";
+    view === "tracking"
+      ? "Estado de tu pedido"
+      : view === "cart"
+        ? "Tu pedido"
+        : editingItemId !== null
+          ? "Editar bebida"
+          : "Carta de hoy";
 
   const primaryCtaLabel = !isCurrentAvailable
     ? "No disponible"
@@ -315,7 +340,11 @@ export function GuestShell({
             Pedido · {cart.length}
           </ActionButton>
         ) : (
-          <ActionButton variant="secondary" onClick={startBrowsingNewDrink}>
+          <ActionButton
+            variant="secondary"
+            disabled={checkout.locked}
+            onClick={startBrowsingNewDrink}
+          >
             ← Volver a la carta
           </ActionButton>
         )
@@ -519,6 +548,8 @@ export function GuestShell({
             </div>
           </div>
         </div>
+      ) : view === "tracking" && tracking ? (
+        <GuestTracking key={tracking.orderId} {...tracking} />
       ) : (
         <div className="space-y-4">
           {!isServiceOpen && cart.length > 0 ? (
@@ -552,7 +583,9 @@ export function GuestShell({
                     item.recipeKey,
                     item.customization,
                   );
-                  const itemAvailable = isDrinkAvailable(item.recipeKey);
+                  const itemAvailable =
+                    isDrinkAvailable(item.recipeKey) &&
+                    !checkout.unavailableKeys.includes(item.recipeKey);
                   const copyNumber = index + 1;
 
                   return (
@@ -602,6 +635,7 @@ export function GuestShell({
                       <div className="mt-3 grid grid-cols-2 gap-2 border-t border-[var(--cp-border-subtle)] pt-3">
                         <ActionButton
                           variant="secondary"
+                          disabled={checkout.locked}
                           onClick={() => beginEditingCartItem(item.id)}
                           className="w-full"
                         >
@@ -612,6 +646,7 @@ export function GuestShell({
                         </ActionButton>
                         <ActionButton
                           variant="secondary"
+                          disabled={checkout.locked}
                           onClick={() => handleRemoveCartItem(item.id)}
                           className="w-full"
                         >
@@ -628,17 +663,24 @@ export function GuestShell({
 
               <div className="space-y-2 pt-1">
                 <ActionButton
-                  variant="primary"
+                  variant={checkoutEnabled ? "secondary" : "primary"}
+                  disabled={checkout.locked}
                   onClick={startBrowsingNewDrink}
                   className="w-full py-3 text-base font-bold"
                 >
                   Agregar otra bebida
                 </ActionButton>
                 <p className="text-center text-xs font-medium text-[var(--cp-ink-muted)]">
-                  Tu pedido se guarda localmente en este navegador mientras
-                  eliges tus bebidas.
+                  Tu selección se conserva mientras eliges tus bebidas.
                 </p>
               </div>
+              {checkoutEnabled ? (
+                <GuestCheckout
+                  checkout={checkout}
+                  cart={cart}
+                  available={isServiceOpen && cart.every((item) => isDrinkAvailable(item.recipeKey))}
+                />
+              ) : null}
             </>
           )}
         </div>

@@ -1,13 +1,39 @@
 import { DRINK_KEYS } from "@coffee-please/domain";
-import { getBoundaryStatus } from "@coffee-please/server";
 import { GuestShell } from "../components/guest-shell";
+import { loadGuestMenu } from "../lib/guest-http";
 
 export const dynamic = "force-dynamic";
 
-export default function GuestHomePage() {
-  // Server-only boundary check stays strictly on the server; no env values reach the client.
-  getBoundaryStatus("guest", process.env);
+export default async function GuestHomePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ pedido?: string | string[] }>;
+}) {
+  const [menu, { pedido }] = await Promise.all([loadGuestMenu(), searchParams]);
+  const initialOrderId = typeof pedido === "string" ? pedido : undefined;
 
-  // Local E2 menu fixture (service open, all 12 recipes available locally before E3 storage).
-  return <GuestShell serviceStatus="open" drinkCount={DRINK_KEYS.length} />;
+  if (menu.status !== "ready") {
+    const preview = menu.status === "unconfigured" &&
+      process.env.COFFEE_PLEASE_MENU_PREVIEW === "1";
+    return (
+      <GuestShell
+        checkoutEnabled={false}
+        drinkCount={DRINK_KEYS.length}
+        initialOrderId={initialOrderId}
+        serviceStatus={preview ? "open" : "closed"}
+      />
+    );
+  }
+
+  return (
+    <GuestShell
+      availability={Object.fromEntries(
+        menu.availability.drinks.map(({ recipeKey, available }) => [recipeKey, available]),
+      )}
+      checkoutEnabled
+      drinkCount={DRINK_KEYS.length}
+      initialOrderId={initialOrderId}
+      serviceStatus={menu.availability.acceptingOrders ? "open" : "closed"}
+    />
+  );
 }
