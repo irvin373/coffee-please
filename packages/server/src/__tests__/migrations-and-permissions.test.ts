@@ -16,6 +16,20 @@ describe("E3 database migrations, least-privilege roles, grants & RLS", () => {
     }
   });
 
+  it("reads the public menu using the restricted guest app role without switching to anon", async () => {
+    disposableDb = await createDisposablePostgresDatabase();
+    const db = disposableDb.guestDb;
+    const result = await getPublicMenuAvailability({
+      close: () => db.close(),
+      withTransaction: (context, operation) => {
+        expect(context.role).toBe("coffee_guest_app");
+        return db.withTransaction(context, operation);
+      },
+    }, "coffee_guest_app");
+    expect(result.acceptingOrders).toBe(false);
+    expect(result.drinks).toHaveLength(DRINK_KEYS.length);
+  });
+
   it("uses the database's current instant regardless of the session time zone", async () => {
     disposableDb = await createDisposablePostgresDatabase();
     for (const zone of ["UTC", "America/La_Paz"] as const) {
