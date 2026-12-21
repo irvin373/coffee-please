@@ -1,0 +1,80 @@
+:root {
+  /* Sunday Café visual tokens */
+  --cp-bg: #faf5ee;
+  --cp-surface: #ffffff;
+  --cp-surface-subtle: #f3eadf;
+  --cp-border: #e4d5c3;
+  --cp-ink: #2b1d14;
+  --cp-ink-muted: #5d493b;
+  --cp-accent: #8c4a27;
+  --cp-accent-hover: #723b1e;
+  --cp-accent-ink: #fffaf5;
+  --cp-focus: #b93815;
+  --cp-status-open-bg: #e7f4ec;
+  --cp-status-open-ink: #1b5e36;
+  --cp-status-closed-bg: #f6e7e4;
+  --cp-status-closed-ink: #7f291c;
+  --cp-status-info-bg: #efe8de;
+  --cp-status-info-ink: #473326;
+  --cp-radius-card: 1.25rem;
+  --cp-radius-pill: 9999px;
+}
+
+body {
+  background-color: var(--cp-bg);
+  color: var(--cp-ink);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+  line-height: 1.5;
+  margin: 0;
+}
+
+/* Visually hidden utility keeping focusable skip links accessible */
+.cp-visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.cp-skip-link:focus-visible {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 50;
+  padding: 0.625rem 1rem;
+  border-radius: var(--cp-radius-pill);
+  background-color: var(--cp-ink);
+  color: var(--cp-accent-ink);
+  font-weight: 600;
+  text-decoration: none;
+  outline: 3px solid var(--cp-focus);
+  outline-offset: 3px;
+}
+
+.cp-focus-ring:focus-visible {
+  outline: 3px solid var(--cp-focus);
+  outline-offset: 3px;
+}
+
+.cp-action-button {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
