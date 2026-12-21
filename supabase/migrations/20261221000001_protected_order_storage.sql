@@ -399,7 +399,7 @@ $$;
 ALTER FUNCTION public.has_valid_guest_token(uuid) OWNER TO coffee_owner;
 
 -- Exact 24-hour expiry invariant triggers (never extended by edits or retries)
-CREATE OR REPLACE FUNCTION public.enforce_exact_24h_expiry()
+CREATE OR REPLACE FUNCTION public.enforce_pickup_names_expiry()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -412,16 +412,8 @@ BEGIN
     IF NEW.order_id <> OLD.order_id OR NEW.expires_at <> OLD.expires_at THEN
       RAISE EXCEPTION 'Retention deadline expires_at cannot be modified or extended';
     END IF;
-    IF TG_TABLE_NAME = 'pickup_names' AND NEW.name <> OLD.name THEN
+    IF NEW.name <> OLD.name THEN
       RAISE EXCEPTION 'Pickup name cannot be modified after checkout';
-    END IF;
-    IF TG_TABLE_NAME = 'order_access' THEN
-      IF NEW.token_digest <> OLD.token_digest OR NEW.payload_digest <> OLD.payload_digest THEN
-        RAISE EXCEPTION 'Order access verifier digests are immutable';
-      END IF;
-      IF OLD.revoked_at IS NOT NULL AND (NEW.revoked_at IS NULL OR NEW.revoked_at <> OLD.revoked_at) THEN
-        RAISE EXCEPTION 'Revoked order access cannot be unrevoked';
-      END IF;
     END IF;
     RETURN NEW;
   END IF;
@@ -442,17 +434,57 @@ BEGIN
 END;
 $$;
 
-ALTER FUNCTION public.enforce_exact_24h_expiry() OWNER TO coffee_owner;
+ALTER FUNCTION public.enforce_pickup_names_expiry() OWNER TO coffee_owner;
+
+CREATE OR REPLACE FUNCTION public.enforce_order_access_expiry()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  v_created_at timestamptz;
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.order_id <> OLD.order_id OR NEW.expires_at <> OLD.expires_at THEN
+      RAISE EXCEPTION 'Retention deadline expires_at cannot be modified or extended';
+    END IF;
+    IF NEW.token_digest <> OLD.token_digest OR NEW.payload_digest <> OLD.payload_digest THEN
+      RAISE EXCEPTION 'Order access verifier digests are immutable';
+    END IF;
+    IF OLD.revoked_at IS NOT NULL AND (NEW.revoked_at IS NULL OR NEW.revoked_at <> OLD.revoked_at) THEN
+      RAISE EXCEPTION 'Revoked order access cannot be unrevoked';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  SELECT o.created_at INTO v_created_at
+  FROM public.orders o
+  WHERE o.id = NEW.order_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Parent order % does not exist', NEW.order_id;
+  END IF;
+
+  IF NEW.expires_at <> (v_created_at + interval '24 hours') THEN
+    RAISE EXCEPTION 'expires_at must equal orders.created_at + 24 hours';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+ALTER FUNCTION public.enforce_order_access_expiry() OWNER TO coffee_owner;
 
 CREATE TRIGGER trg_pickup_names_exact_expiry
   BEFORE INSERT OR UPDATE ON public.pickup_names
   FOR EACH ROW
-  EXECUTE FUNCTION public.enforce_exact_24h_expiry();
+  EXECUTE FUNCTION public.enforce_pickup_names_expiry();
 
 CREATE TRIGGER trg_order_access_exact_expiry
   BEFORE INSERT OR UPDATE ON public.order_access
   FOR EACH ROW
-  EXECUTE FUNCTION public.enforce_exact_24h_expiry();
+  EXECUTE FUNCTION public.enforce_order_access_expiry();
 
 -- Deferred aggregate completeness check: every committed order must have >= 1 item and access/name records
 CREATE OR REPLACE FUNCTION public.enforce_complete_order_aggregate()
