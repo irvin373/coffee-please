@@ -20,6 +20,8 @@ Preview is a deployment target, not a third database. No dedicated staging. A sh
 
 Keep secrets in scoped provider settings or ignored local configuration. Never put live values in this public repository. Fail closed if origins, credentials or expected backend are missing or inconsistent. A preview must not fall back to production.
 
+For E5, set `ADMIN_APP_ORIGIN` to the exact admin origin (no trailing slash), and provide the environment's Supabase URL and publishable key. Use the restricted admin database role and ensure the database's host authorization configuration matches `ADMIN_AUTHORIZED_HOST_EMAIL`. Use separate guest and admin hostnames outside local tests. Allowlist only the exact admin `/auth/callback` URLs in each Supabase project. Configuring real Google or Supabase projects is a separate step; the local OAuth fixture does not verify live consent or redirect settings.
+
 ## Readiness and recovery
 
 Before provisioning, obtain explicit authorization for each destination and session. Verify account ownership, plan limits, permitted regions, backup and restore coverage, scheduled cleanup availability and spending limits. Do not assume a free plan covers the design.
