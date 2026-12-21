@@ -7,7 +7,8 @@ Mobile-first guest ordering and host queue monorepo (`apps/guest`, `apps/admin`)
 - `pnpm install` — install workspace dependencies
 - `pnpm build:guest` / `pnpm build:admin` — build each Next.js app independently
 - `pnpm typecheck` — run TypeScript checks across all packages and apps
-- `pnpm test` — run Vitest, React Testing Library, and isolated disposable local PostgreSQL (`@electric-sql/pglite`) integration suites across all packages and apps (covering E3 migrations, non-bypass roles/grants/RLS, host authorization, private guest capability token isolation, idempotent retries, 24-hour UTC expiry boundaries, and race-safe state transitions with synthetic data)
+- `pnpm test` — run Vitest, React Testing Library, and disposable PGlite integration suites (including E3 migrations, permissions, private access, retries, expiry, and state rules; PGlite serializes transactions)
+- `pnpm --filter @coffee-please/server... build && node --conditions=react-server scripts/verify-e3-postgres.mjs` — verify E3 against separate PostgreSQL connections and lock contention. Requires a local Docker socket and a cached `postgres:17-alpine` image (no pull); the script starts a fresh loopback-only container with synthetic data and removes it on exit.
 - `pnpm test:e2e` — run Playwright browser checks across built guest and admin apps (workspace shells and E2 guest menu, keyboard, swipe, reduced-motion, independent local cart, and 320/390px layout acceptance)
 - `pnpm verify:boundaries` — check architectural import and env boundaries
 - `pnpm verify:fanout` — verify shared package changes schedule both apps' check sets in Turborepo

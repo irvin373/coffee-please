@@ -230,7 +230,7 @@ SET search_path = pg_catalog, public
 AS $$
   SELECT COALESCE(
     (SELECT c.test_clock_override FROM public.clock_config c WHERE c.singleton = true),
-    pg_catalog.timezone('utc', pg_catalog.now())
+    pg_catalog.now()
   );
 $$;
 
