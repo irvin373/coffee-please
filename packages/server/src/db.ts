@@ -156,7 +156,7 @@ export function createPgPoolDatabase(
 
 export async function getPublicMenuAvailability(
   db: SqlDatabase,
-  role: "anon" | "coffee_guest_app" = "anon",
+  role: "anon" | "coffee_guest_app" | "coffee_admin_app" = "anon",
 ): Promise<PublicMenuAvailability> {
   assertServerOnly();
   return db.withTransaction({ role }, async (tx) => {
