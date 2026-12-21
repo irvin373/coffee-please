@@ -16,6 +16,17 @@ describe("E3 database migrations, least-privilege roles, grants & RLS", () => {
     }
   });
 
+  it("uses the database's current instant regardless of the session time zone", async () => {
+    disposableDb = await createDisposablePostgresDatabase();
+    for (const zone of ["UTC", "America/La_Paz"] as const) {
+      await disposableDb.ownerQuery(`SET TIME ZONE '${zone}'`);
+      const { rows } = await disposableDb.ownerQuery<{ same_instant: boolean }>(
+        "SELECT public.effective_now() = pg_catalog.now() AS same_instant",
+      );
+      expect(rows[0]?.same_instant, zone).toBe(true);
+    }
+  });
+
   it("applies migrations cleanly, seeds closed service + 12 fixed recipes, and enforces non-bypass RLS on all tables", async () => {
     disposableDb = await createDisposablePostgresDatabase({
       authorizedHostEmail: "barista.host@sundaycafe.test",
