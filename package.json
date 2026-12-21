@@ -1,0 +1,33 @@
+{
+  "name": "coffee-please",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev:guest": "pnpm --filter @coffee-please/guest dev",
+    "dev:admin": "pnpm --filter @coffee-please/admin dev",
+    "build": "turbo run build",
+    "build:guest": "turbo run build --filter=@coffee-please/guest",
+    "build:admin": "turbo run build --filter=@coffee-please/admin",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:guest": "turbo run test --filter=@coffee-please/guest...",
+    "test:admin": "turbo run test --filter=@coffee-please/admin...",
+    "test:e2e": "playwright test",
+    "verify:boundaries": "node scripts/verify-workspace-boundaries.mjs",
+    "verify:fanout": "node scripts/verify-shared-fanout.mjs",
+    "verify:secrets": "node scripts/verify-no-browser-secrets.mjs",
+    "verify:secrets:canary": "node scripts/verify-canary-secret-isolation.mjs",
+    "check": "pnpm typecheck && pnpm test && pnpm build && pnpm verify:boundaries && pnpm verify:fanout && pnpm verify:secrets"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "^22.15.0",
+    "turbo": "^2.5.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0"
+  }
+}
