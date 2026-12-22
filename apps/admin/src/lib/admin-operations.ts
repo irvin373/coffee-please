@@ -3,8 +3,10 @@ import {
   UUID_PATTERN,
   createPgPoolDatabase,
   getPublicMenuAvailability,
+  issueHostRealtimeCredential,
   listHostOrders,
   readAdminServerConfig,
+  readRealtimeSigningConfig,
   setDrinkAvailability,
   setServiceAcceptingOrders,
   transitionHostOrderItem,
@@ -148,6 +150,36 @@ export async function serveAdminOperations(request: NextRequest) {
       default:
         return fail(result.code, 400);
     }
+  } catch {
+    return fail("TEMPORARILY_UNAVAILABLE", 503);
+  }
+}
+
+export async function serveAdminRealtime(request: NextRequest) {
+  const authResponse = new NextResponse();
+  const reply = (payload: object, status = 200) => {
+    const response = NextResponse.json(payload, { status, headers: { "Cache-Control": "private, no-store" } });
+    for (const cookie of authResponse.cookies.getAll()) response.cookies.set(cookie);
+    return response;
+  };
+  const fail = (code: string, status: number) => reply({ ok: false, code }, status);
+
+  try {
+    const config = readAdminServerConfig(process.env);
+    readAdminOrigin(config.appOrigin);
+    if (request.headers.get("sec-fetch-site") === "cross-site") {
+      return fail("ORIGIN_DENIED", 403);
+    }
+    const host = await readAdminHost(request, authResponse);
+    if (host.status === "unauthorized") return fail("HOST_UNAUTHORIZED", 401);
+    if (host.status === "unavailable") return fail("TEMPORARILY_UNAVAILABLE", 503);
+
+    const signingConfig = readRealtimeSigningConfig(process.env);
+    if (!signingConfig) return fail("TEMPORARILY_UNAVAILABLE", 503);
+
+    const db = database ??= createPgPoolDatabase(config.databaseUrl);
+    const credential = await issueHostRealtimeCredential(db, config, signingConfig, host.session);
+    return credential.ok ? reply(credential) : fail(credential.code, 401);
   } catch {
     return fail("TEMPORARILY_UNAVAILABLE", 503);
   }

@@ -5,7 +5,13 @@ import {
   SERVICE_STATUS_LABELS_ES,
   type ServiceStatus,
 } from "@coffee-please/domain";
-import { ActionButton, AppShell, StatusBadge, SurfaceCard } from "@coffee-please/ui";
+import {
+  ActionButton,
+  AppShell,
+  StatusBadge,
+  SurfaceCard,
+  type RealtimePublicConfig,
+} from "@coffee-please/ui";
 import {
   DrinkAvailability,
   OperationButton,
@@ -20,6 +26,7 @@ export interface AdminShellProps {
   timezone: string;
   serverConfigured: boolean;
   authDenied?: boolean;
+  realtimeConfig?: RealtimePublicConfig;
 }
 
 export function AdminShell({
@@ -28,6 +35,7 @@ export function AdminShell({
   timezone,
   serverConfigured,
   authDenied,
+  realtimeConfig,
 }: AdminShellProps) {
   if (!serverConfigured) {
     return (
@@ -44,14 +52,22 @@ export function AdminShell({
     return <SignIn timezone={timezone} denied />;
   }
 
-  return <ConnectedAdminShell serviceStatus={serviceStatus} timezone={timezone} />;
+  return (
+    <ConnectedAdminShell
+      serviceStatus={serviceStatus}
+      timezone={timezone}
+      realtimeConfig={realtimeConfig}
+    />
+  );
 }
 
 function ConnectedAdminShell({
   serviceStatus,
   timezone,
-}: Pick<AdminShellProps, "serviceStatus" | "timezone">) {
-  const { snapshot, signedOut, busy, message, needsRefresh, run } = useAdminOperations();
+  realtimeConfig,
+}: Pick<AdminShellProps, "serviceStatus" | "timezone" | "realtimeConfig">) {
+  const { snapshot, signedOut, busy, message, needsRefresh, liveStatus, newOrderAlert, run } =
+    useAdminOperations(realtimeConfig);
 
   if (signedOut) {
     return <SignIn timezone={timezone} />;
@@ -84,6 +100,25 @@ function ConnectedAdminShell({
           </p>
         ) : null}
       </div>
+      {newOrderAlert ? (
+        <p
+          data-testid="host-new-order-alert"
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-[var(--cp-border)] bg-[var(--cp-status-open-bg)] px-3 py-2 text-sm font-semibold text-[var(--cp-status-open-ink)]"
+        >
+          {newOrderAlert}
+        </p>
+      ) : null}
+      {liveStatus === "stale" ? (
+        <p data-testid="host-live-status" role="status" className="text-xs font-semibold text-[var(--cp-ink-muted)]">
+          Reconectando actualizaciones en vivo. Puedes usar Actualizar panel.
+        </p>
+      ) : liveStatus === "denied" ? (
+        <p data-testid="host-live-status" role="status" className="text-xs font-semibold text-[var(--cp-ink-muted)]">
+          Actualizaciones en vivo no disponibles. Usa Actualizar panel.
+        </p>
+      ) : null}
       {message ? (
         <p role="alert" className="rounded-lg bg-[var(--cp-status-info-bg)] px-3 py-2 text-sm text-[var(--cp-status-info-ink)]">
           {message}

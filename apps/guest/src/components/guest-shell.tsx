@@ -35,6 +35,9 @@ import {
   SegmentedRadioGroup,
   StatusBadge,
   ToggleCheckboxPill,
+  createSnapshotReconciler,
+  subscribeRealtimeTopic,
+  type RealtimePublicConfig,
   type SegmentedRadioOption,
 } from "@coffee-please/ui";
 import {
@@ -49,11 +52,13 @@ import { GuestTracking } from "./guest-tracking";
 
 export interface GuestShellProps {
   serviceStatus?: ServiceStatus;
+  serviceRevision?: number;
   drinkCount?: number;
   availability?: Partial<Record<DrinkKey, boolean>>;
   initialRecipeKey?: DrinkKey;
   checkoutEnabled?: boolean;
   initialOrderId?: string;
+  realtimeConfig?: RealtimePublicConfig;
 }
 
 const TEMPERATURE_OPTIONS: readonly SegmentedRadioOption<DrinkTemperature>[] = [
@@ -82,15 +87,90 @@ const SUGAR_GRAIN_COUNTS: Record<SweetnessLevel, number> = {
 };
 
 const SWIPE_THRESHOLD_PX = 44;
+const EMPTY_AVAILABILITY: Partial<Record<DrinkKey, boolean>> = {};
 
 export function GuestShell({
   serviceStatus = "open",
+  serviceRevision = 0,
   drinkCount = DRINK_KEYS.length,
-  availability = {},
+  availability = EMPTY_AVAILABILITY,
   initialRecipeKey = "latte",
   checkoutEnabled = true,
   initialOrderId,
+  realtimeConfig,
 }: GuestShellProps) {
+  const [liveServiceStatus, setLiveServiceStatus] = useState<ServiceStatus>(serviceStatus);
+  const [liveAvailability, setLiveAvailability] = useState<Partial<Record<DrinkKey, boolean>>>(availability);
+  const highestServiceRevisionRef = useRef(serviceRevision);
+  const prevPropsRef = useRef({ serviceStatus, serviceRevision, availability });
+
+  useEffect(() => {
+    const prev = prevPropsRef.current;
+    if (
+      prev.serviceStatus === serviceStatus &&
+      prev.serviceRevision === serviceRevision &&
+      prev.availability === availability
+    ) {
+      return;
+    }
+    prevPropsRef.current = { serviceStatus, serviceRevision, availability };
+    if (serviceRevision >= highestServiceRevisionRef.current) {
+      highestServiceRevisionRef.current = serviceRevision;
+      setLiveServiceStatus(serviceStatus);
+      setLiveAvailability(availability);
+    }
+  }, [serviceStatus, serviceRevision, availability]);
+
+  useEffect(() => {
+    if (!realtimeConfig) {
+      return;
+    }
+    const reconciler = createSnapshotReconciler<{
+      ok: true;
+      acceptingOrders: boolean;
+      serviceRevision: number;
+      drinks: readonly { recipeKey: DrinkKey; available: boolean }[];
+    }>({
+      async read(signal) {
+        const response = await fetch("/api/guest/menu", {
+          credentials: "same-origin",
+          redirect: "error",
+          cache: "no-store",
+          signal,
+        });
+        if (!response.ok) {
+          throw new Error("Menu refresh failed");
+        }
+        const body = await response.json();
+        if (body?.ok !== true || typeof body.serviceRevision !== "number" || !Array.isArray(body.drinks)) {
+          throw new Error("Invalid menu snapshot");
+        }
+        return body;
+      },
+      accept(snapshot) {
+        if (snapshot.serviceRevision < highestServiceRevisionRef.current) {
+          return;
+        }
+        highestServiceRevisionRef.current = snapshot.serviceRevision;
+        setLiveServiceStatus(snapshot.acceptingOrders ? "open" : "closed");
+        setLiveAvailability(
+          Object.fromEntries(snapshot.drinks.map(({ recipeKey, available }) => [recipeKey, available])),
+        );
+      },
+    });
+    const subscription = subscribeRealtimeTopic({
+      publicConfig: realtimeConfig,
+      topic: "coffee:menu",
+      credentialUrl: "/api/guest/realtime/menu",
+      onReconcile: () => {
+        void reconciler.request();
+      },
+    });
+    return () => {
+      subscription.stop();
+      reconciler.stop();
+    };
+  }, [realtimeConfig]);
   const [view, setView] = useState<"menu" | "cart" | "tracking">(
     initialOrderId ? "tracking" : "menu",
   );
@@ -130,9 +210,9 @@ export function GuestShell({
   const visibleRecipes = getRecipesByTemperature(recipe.temperature);
   const visualLayers = computeDrinkVisualLayers(selectedKey, customization);
 
-  const isDrinkAvailable = (key: DrinkKey): boolean => availability[key] !== false;
+  const isDrinkAvailable = (key: DrinkKey): boolean => liveAvailability[key] !== false;
   const isCurrentAvailable = isDrinkAvailable(selectedKey);
-  const isServiceOpen = serviceStatus === "open";
+  const isServiceOpen = liveServiceStatus === "open";
   const canSaveOrAdd =
     isServiceOpen &&
     isCurrentAvailable &&
@@ -305,7 +385,7 @@ export function GuestShell({
     }
   }
 
-  const statusLabel = `Servicio ${SERVICE_STATUS_LABELS_ES[serviceStatus].toLowerCase()}`;
+  const statusLabel = `Servicio ${SERVICE_STATUS_LABELS_ES[liveServiceStatus].toLowerCase()}`;
   const pageTitle =
     view === "tracking"
       ? "Estado de tu pedido"
@@ -549,7 +629,7 @@ export function GuestShell({
           </div>
         </div>
       ) : view === "tracking" && tracking ? (
-        <GuestTracking key={tracking.orderId} {...tracking} />
+        <GuestTracking key={tracking.orderId} {...tracking} realtimeConfig={realtimeConfig} />
       ) : (
         <div className="space-y-4">
           {!isServiceOpen && cart.length > 0 ? (

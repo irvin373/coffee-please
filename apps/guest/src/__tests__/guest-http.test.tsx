@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as submit } from "../app/api/guest/checkout/[attemptId]/route";
 import { POST as prepare } from "../app/api/guest/checkout/[attemptId]/prepare/route";
 import { GET as track } from "../app/api/guest/orders/[orderId]/route";
+import { GET as orderRealtime } from "../app/api/guest/orders/[orderId]/realtime/route";
+import { GET as menu } from "../app/api/guest/menu/route";
+import { GET as menuRealtime } from "../app/api/guest/realtime/menu/route";
 import { POST as cancel } from "../app/api/guest/orders/[orderId]/items/[itemId]/cancel/route";
 import { loadGuestMenu } from "../lib/guest-http";
 
@@ -13,6 +16,9 @@ const server = vi.hoisted(() => ({
   createPgPoolDatabase: vi.fn(),
   getBoundaryStatus: vi.fn(),
   readGuestServerConfig: vi.fn(),
+  readRealtimeSigningConfig: vi.fn(),
+  issueMenuRealtimeCredential: vi.fn(),
+  issueGuestOrderRealtimeCredential: vi.fn(),
   getPublicMenuAvailability: vi.fn(),
   submitGuestOrder: vi.fn(),
   getGuestOrder: vi.fn(),
@@ -243,5 +249,64 @@ describe("guest HTTP boundary", () => {
     server.getPublicMenuAvailability.mockResolvedValueOnce(availability);
     expect(await loadGuestMenu()).toEqual({ status: "ready", availability });
     expect(server.getPublicMenuAvailability).toHaveBeenLastCalledWith(db, "coffee_guest_app");
+  });
+
+  it("serves non-cacheable menu snapshots and scoped guest realtime credentials", async () => {
+    const signingConfig = { privateKey: "synthetic-key" };
+    const availability = { acceptingOrders: true, serviceRevision: 3, drinks: [{ recipeKey: "latte", available: true }] };
+    server.getPublicMenuAvailability.mockResolvedValueOnce(availability);
+    const menuRes = await menu();
+    expect(menuRes.status).toBe(200);
+    expect(menuRes.headers.get("cache-control")).toBe("private, no-store");
+    expect(await menuRes.json()).toEqual({ ok: true, ...availability });
+
+    server.getPublicMenuAvailability.mockRejectedValueOnce(new Error("boom"));
+    await expectError(await menu(), 503, "TEMPORARILY_UNAVAILABLE");
+
+    // Cross-site fetch denied for menu credential
+    const crossSite = new NextRequest(`${origin}/api/guest/realtime/menu`, {
+      headers: { "sec-fetch-site": "cross-site" },
+    });
+    await expectError(await menuRealtime(crossSite), 403, "ORIGIN_DENIED");
+
+    // Missing signing config returns 503
+    server.readRealtimeSigningConfig.mockReturnValueOnce(null);
+    await expectError(await menuRealtime(read("/api/guest/realtime/menu")), 503, "TEMPORARILY_UNAVAILABLE");
+
+    // Valid menu credential
+    const menuCred = { ok: true, token: "menu-jwt", topic: "coffee:menu", expiresAt: "2031-05-01T10:05:00.000Z" };
+    server.readRealtimeSigningConfig.mockReturnValueOnce(signingConfig);
+    server.issueMenuRealtimeCredential.mockReturnValueOnce(menuCred);
+    const menuCredRes = await menuRealtime(read("/api/guest/realtime/menu"));
+    expect(menuCredRes.status).toBe(200);
+    expect(menuCredRes.headers.get("cache-control")).toBe("private, no-store");
+    expect(await menuCredRes.json()).toEqual(menuCred);
+
+    // Order realtime credential requires matching order cookie
+    await expectError(await orderRealtime(read(`${orderPath}/realtime`), orderContext), 404, "GUEST_ACCESS_DENIED");
+    const prepared = await prepare(write(`${attemptPath}/prepare`, {}), attemptContext);
+    const placed = await submit(write(attemptPath, payload, { cookie: requestCookie(prepared) }), attemptContext);
+    const cookie = requestCookie(placed);
+
+    server.readRealtimeSigningConfig.mockReturnValueOnce(signingConfig);
+    server.issueGuestOrderRealtimeCredential.mockResolvedValueOnce({ ok: false, code: "GUEST_ACCESS_DENIED" });
+    await expectError(await orderRealtime(read(`${orderPath}/realtime`, cookie), orderContext), 404, "GUEST_ACCESS_DENIED");
+
+    const orderCred = {
+      ok: true,
+      token: "order-jwt",
+      topic: `coffee:order:${orderId}`,
+      expiresAt: "2031-05-01T10:05:00.000Z",
+    };
+    server.readRealtimeSigningConfig.mockReturnValueOnce(signingConfig);
+    server.issueGuestOrderRealtimeCredential.mockResolvedValueOnce(orderCred);
+    const orderCredRes = await orderRealtime(read(`${orderPath}/realtime`, cookie), orderContext);
+    expect(orderCredRes.status).toBe(200);
+    expect(orderCredRes.headers.get("cache-control")).toBe("private, no-store");
+    expect(await orderCredRes.json()).toEqual(orderCred);
+    expect(server.issueGuestOrderRealtimeCredential).toHaveBeenLastCalledWith(db, config, signingConfig, {
+      orderId,
+      orderToken,
+    });
   });
 });

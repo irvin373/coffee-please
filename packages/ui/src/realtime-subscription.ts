@@ -82,6 +82,7 @@ export function subscribeRealtimeTopic({
   let client: RealtimeClient | null = null;
   let channel: RealtimeChannel | null = null;
   let cached: RealtimeCredentialSuccess | null = null;
+  let cachedFetchedAt = 0;
   let inFlightCredential: Promise<CredentialFetchOutcome> | null = null;
   let closedRecoveryInFlight = false;
   let lastRecoveryToken: string | null = null;
@@ -110,7 +111,14 @@ export function subscribeRealtimeTopic({
     if (!credential) {
       return false;
     }
-    return Date.parse(credential.expiresAt) - Date.now() > refreshMarginMs;
+    const remainingMs = Date.parse(credential.expiresAt) - Date.now();
+    if (remainingMs <= 0) {
+      return false;
+    }
+    if (remainingMs > refreshMarginMs) {
+      return true;
+    }
+    return Date.now() - cachedFetchedAt < 5_000;
   }
 
   async function fetchCredential(force = false): Promise<CredentialFetchOutcome> {
@@ -147,6 +155,7 @@ export function subscribeRealtimeTopic({
           return { kind: "denied" };
         }
         cached = body;
+        cachedFetchedAt = Date.now();
         return { kind: "ok", credential: body };
       } catch {
         return { kind: "unavailable" };
@@ -185,6 +194,7 @@ export function subscribeRealtimeTopic({
     }
     denied = true;
     cached = null;
+    cachedFetchedAt = 0;
     setStatus("denied");
     onCredentialDenied?.();
     triggerInitialFallbackReconcile();

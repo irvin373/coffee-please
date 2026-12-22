@@ -1,6 +1,6 @@
 import { DRINK_KEYS } from "@coffee-please/domain";
 import { GuestShell } from "../components/guest-shell";
-import { loadGuestMenu } from "../lib/guest-http";
+import { loadGuestMenu, readGuestRealtimePublicConfig } from "../lib/guest-http";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +33,8 @@ export default async function GuestHomePage({
       checkoutEnabled
       drinkCount={DRINK_KEYS.length}
       initialOrderId={initialOrderId}
+      realtimeConfig={readGuestRealtimePublicConfig()}
+      serviceRevision={menu.availability.serviceRevision}
       serviceStatus={menu.availability.acceptingOrders ? "open" : "closed"}
     />
   );
