@@ -2,6 +2,8 @@ import {
   RECIPES,
   canTransitionOrderItemStatus,
   type DrinkKey,
+  type IceLevel,
+  type SweetnessLevel,
   type OrderItemStatus,
 } from "@coffee-please/domain";
 import { assertServerOnly } from "./boundary.js";
@@ -663,6 +665,70 @@ export async function transitionHostOrderItem(
         itemId,
         order: updatedOrder,
       } as const;
+    },
+  );
+}
+
+interface ReportingCustomization {
+  readonly recipeKey: DrinkKey;
+  readonly sweetness: SweetnessLevel;
+  readonly ice: IceLevel;
+  readonly extraShot: boolean;
+}
+
+export interface HostReport {
+  readonly fulfilledOrders: number;
+  readonly servedDrinks: number;
+  readonly timedDrinks: number;
+  readonly averagePreparationSeconds: number | null;
+  readonly breakdown: readonly (ReportingCustomization & {
+    readonly day: string;
+    readonly servedDrinks: number;
+    readonly timedDrinks: number;
+    readonly averagePreparationSeconds: number | null;
+  })[];
+  readonly history: readonly {
+    readonly day: string;
+    readonly items: readonly (ReportingCustomization & { readonly status: OrderItemStatus })[];
+  }[];
+}
+
+type HostReportingResult =
+  | { readonly ok: true; readonly report: HostReport }
+  | { readonly ok: false; readonly code: "INVALID_REPORT_RANGE" }
+  | HostUnauthorizedFailure;
+
+function reportingDay(value: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return null;
+  const day = Date.parse(value + "T00:00:00Z");
+  return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === value ? day : null;
+}
+
+export async function readHostReporting(
+  db: SqlDatabase,
+  config: HostAuthConfig,
+  session: HostAuthSession | null | undefined,
+  range: { readonly from: string; readonly through: string },
+): Promise<HostReportingResult> {
+  assertServerOnly();
+  if (!session || !verifyAuthorizedHostIdentity(session, config).authorized) return WRONG_HOST_FAILURE;
+
+  const from = reportingDay(range.from);
+  const through = reportingDay(range.through);
+  if (from === null || through === null || through < from || through - from > 89 * 86_400_000) {
+    return { ok: false, code: "INVALID_REPORT_RANGE" };
+  }
+
+  return db.withTransaction(
+    { role: "coffee_admin_app", settings: buildHostSessionSettings(session, config) },
+    async (tx) => {
+      // The database verifies the configured host again inside the report function.
+      const { rows } = await tx.query<{ report: HostReport | null }>(
+        "SELECT public.read_host_reporting($1::date, $2::date) AS report",
+        [range.from, range.through],
+      );
+      const report = rows[0]?.report;
+      return report ? { ok: true, report } : WRONG_HOST_FAILURE;
     },
   );
 }

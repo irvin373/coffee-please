@@ -11,10 +11,10 @@ Branch: `feat/e7-privacy-reporting` · Strategy: `ask-on-risk` · Forecast: ~950
 
 ## Tasks
 
-- **T1** · S1, S3–S4 · inline: SQL retention and shared reporting contract, PostgreSQL boundary and replay tests · local checks passed; native review pending · Risk: items 1, 2, 4 (deletion, database grants, atomic rollup).
-- **T2** · S3–S4 · inline: server and admin reporting against T1 · in progress · Risk: item 2 (host authorization).
-- **T3** · S1 · inline: opt-in scheduler and recovery runbook against T1 · pending · Risk: items 1, 5 (retention and scheduler).
-- **T4** · S1–S4 · inline: verify E7 against disposable PostgreSQL, Realtime and browser; independent verification · pending · Risk: item 2 (private-channel boundary if code changes needed).
+- **T1** · S1, S3–S4 · inline: SQL retention and shared reporting contract, PostgreSQL boundary and replay tests · local checks passed; native review declined · `68c89ce` · Risk: items 1, 2, 4 (deletion, database grants, atomic rollup).
+- **T2** · S3–S4 · inline: server and admin reporting against T1 · local checks passed; native assessment next · Risk: item 2 (host authorization).
+- **T3** · S1 · inline: opt-in scheduler and recovery runbook against T1 · local check passed; independent check pending · Risk: items 1, 5 (retention and scheduler).
+- **T4** · S1–S4 · inline: verify E7 against disposable PostgreSQL, Realtime and browser; independent verification · in progress · Risk: item 2 (private-channel boundary if code changes needed).
 
 ## Log
 
@@ -22,3 +22,5 @@ Branch: `feat/e7-privacy-reporting` · Strategy: `ask-on-risk` · Forecast: ~950
 - **L2:** User: “sure proceed” — permits `gpt-6-luna` at high effort for the required explorer, not remote operations or a general routing override.
 - **L3:** Read-only explorer mapped storage, reporting, and proof seams. Tasks depend on one shared SQL contract or runtime fixture; no independent writer launch. Retain only archived aggregate deltas, combine with unpurged sources in one snapshot, and move old rows into aggregates and delete details in one transaction. Hide aged detail from history even if the physical cleanup has not run. No schedule installation against a hosted database.
 - **L4:** T1 RED: disposable PostgreSQL lacked `read_host_reporting`. GREEN: `node scripts/verify-e7-postgres.mjs`; server suite 22/22. Independent verifier mapped and provided probes but could not seed required access rows; parent corrected the scratch fixture and observed rollback equality, helper grants, consistent repeatable-read and fresh reports, concurrent host completion/replay, and range/auth cases. Revert the T1 migration and its harness before applying cleanup; no source rows can be recovered by code rollback after a production purge. No cleanup was run on non-disposable data.
+- **L5:** User: “declined” — exact candidate-scoped START confirmed `declined_this_candidate` on `68c89ce`; future reviews remain enabled. No review performed.
+- **L6:** T2 route/UI REDs missing module, then focused GREEN. Admin suite initially 38/38; added four independent-derived regressions for ranges, deny-before-query, DB report authorization, and generic HTTP errors. Server and admin typechecks and production build pass. `node scripts/verify-e5-host.mjs`: one browser test passed with authorized reporting, excluded cancellation, and denied wrong/signed-out callers. Independent T2 probes 6/6. Rollback: revert the app route/UI and server report adapter; the earlier SQL remains callable only through its gated role.

@@ -89,6 +89,7 @@ function ConnectedAdminShell({
       ) : undefined}
     >
       <div className="flex flex-wrap items-center gap-3">
+        {snapshot ? <a className="underline underline-offset-4" href="/informes">Ver informes</a> : null}
         {snapshot || !busy ? (
           <OperationButton blocked={busy} variant="secondary" onClick={() => void run()}>
             Actualizar panel

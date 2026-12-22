@@ -6,6 +6,7 @@ import {
   issueHostRealtimeCredential,
   listHostOrders,
   readAdminServerConfig,
+  readHostReporting,
   readRealtimeSigningConfig,
   setDrinkAvailability,
   setServiceAcceptingOrders,
@@ -184,6 +185,38 @@ export async function serveAdminRealtime(request: NextRequest) {
     const db = database ??= createPgPoolDatabase(config.databaseUrl);
     const credential = await issueHostRealtimeCredential(db, config, signingConfig, host.session);
     return credential.ok ? reply(credential) : fail(credential.code, 401);
+  } catch {
+    return fail("TEMPORARILY_UNAVAILABLE", 503);
+  }
+}
+
+export async function serveAdminReporting(request: NextRequest) {
+  const authResponse = new NextResponse();
+  const reply = (payload: object, status: number) => {
+    const response = NextResponse.json(payload, {
+      status,
+      headers: { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" },
+    });
+    for (const cookie of authResponse.cookies.getAll()) response.cookies.set(cookie);
+    return response;
+  };
+  const fail = (code: string, status: number) => reply({ ok: false, code }, status);
+
+  try {
+    const config = readAdminServerConfig(process.env);
+    const host = await readAdminHost(request, authResponse);
+    if (host.status === "unauthorized") return fail("HOST_UNAUTHORIZED", 401);
+    if (host.status === "unavailable") return fail("TEMPORARILY_UNAVAILABLE", 503);
+
+    const params = request.nextUrl.searchParams;
+    const [from] = params.getAll("from");
+    const [through] = params.getAll("through");
+    if (!from || !through || params.size !== 2) return fail("INVALID_REPORT_RANGE", 400);
+
+    const db = database ??= createPgPoolDatabase(config.databaseUrl);
+    const result = await readHostReporting(db, config, host.session, { from, through });
+    if (!result.ok) return fail(result.code, result.code === "HOST_UNAUTHORIZED" ? 401 : 400);
+    return reply(result, 200);
   } catch {
     return fail("TEMPORARILY_UNAVAILABLE", 503);
   }
