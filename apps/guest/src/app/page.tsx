@@ -13,7 +13,10 @@ export default async function GuestHomePage({
   const initialOrderId = typeof pedido === "string" ? pedido : undefined;
 
   if (menu.status !== "ready") {
-    const preview = menu.status === "unconfigured" &&
+    const vercelEnv = process.env.VERCEL_ENV?.trim();
+    const allowMenuPreview = !vercelEnv || vercelEnv === "development";
+    const preview = allowMenuPreview &&
+      menu.status === "unconfigured" &&
       process.env.COFFEE_PLEASE_MENU_PREVIEW === "1";
     return (
       <GuestShell
