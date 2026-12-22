@@ -323,9 +323,10 @@ test("delivers private live updates, alerts once, recovers outages, isolates gue
     await guestC.getByRole("button", { name: "Agregar al pedido" }).click();
     await guestC.getByRole("textbox", { name: /Nombre para retirar/ }).fill("Expira Pronto");
 
-    await controlPost("/clock-offset", { secondsRemaining: 10 });
+    await controlPost("/clock-offset", { secondsRemaining: 15 });
     let orderC = "";
     let orderCExpiresAt = "";
+    let americanoItem = "";
     try {
       const submitResponsePromise = guestC.waitForResponse(
         (res) => res.request().method() === "POST" && /\/api\/guest\/checkout\/[\da-f-]+$/i.test(new URL(res.url()).pathname),
@@ -333,11 +334,12 @@ test("delivers private live updates, alerts once, recovers outages, isolates gue
       await guestC.getByRole("button", { name: "Confirmar pedido" }).click();
       const submitBody = await (await submitResponsePromise).json() as {
         ok: true;
-        order: { id: string; expiresAt: string };
+        order: { id: string; expiresAt: string; items: { id: string }[] };
       };
       expect(submitBody.ok).toBe(true);
       orderC = submitBody.order.id;
       orderCExpiresAt = submitBody.order.expiresAt;
+      americanoItem = submitBody.order.items[0].id;
     } finally {
       await controlPost("/clock-offset", { reset: true });
     }
@@ -345,26 +347,41 @@ test("delivers private live updates, alerts once, recovers outages, isolates gue
     await expect(guestC.getByRole("heading", { name: "Estado de tu pedido" })).toBeVisible();
     const orderCCredRes = await guestC.request.get(`${guestUrl}/api/guest/orders/${orderC}/realtime`);
     expect(orderCCredRes.status()).toBe(200);
-    const orderCCred = await orderCCredRes.json() as { ok: true; topic: string; expiresAt: string };
+    const orderCCred = await orderCCredRes.json() as { ok: true; token: string; topic: string; expiresAt: string };
     expect(orderCCred.topic).toBe(`coffee:order:${orderC}`);
     expect(Date.parse(orderCCred.expiresAt)).toBeLessThanOrEqual(Date.parse(orderCExpiresAt));
 
-    await guestC.waitForTimeout(1_000);
-    const beforeExpiryCount = await countTopicMessages(`coffee:order:${orderC}`);
-    const remainingMs = Date.parse(orderCExpiresAt) - Date.now();
-    if (remainingMs > 0) {
-      await guestC.waitForTimeout(remainingMs + 1_500);
+    const held = await joinWithToken(supabaseUrl, publishableKey, orderCCred.topic, orderCCred.token);
+    try {
+      expect(held.status).toBe("SUBSCRIBED");
+      const received: unknown[] = [];
+      held.channel.on("broadcast", { event: "changed" }, (signal) => received.push(signal));
+
+      const orderUrl = `${guestUrl}/api/guest/orders/${orderC}`;
+      const beforeExpiryCount = await countTopicMessages(orderCCred.topic);
+      await controlPost("/order-expiry-boundary", { orderId: orderC, boundary: "before" });
+      expect((await guestC.request.get(orderUrl)).status()).toBe(200);
+      const atExpiry = await controlPost("/order-expiry-boundary", { orderId: orderC, boundary: "exact" });
+      expect(atExpiry.retainedNames).toBe(1); // The cleanup job has not run.
+      expect((await guestC.request.get(orderUrl)).status()).toBe(404);
+      expect((await guestC.request.get(`${orderUrl}/realtime`)).status()).toBe(404);
+      expect((await guestC.request.post(`${orderUrl}/items/${americanoItem}/cancel`, {
+        headers: { Origin: guestUrl }, data: {},
+      })).status()).toBe(404);
+
+      await host.getByRole("button", { name: /^Preparar Americano/ }).first().click();
+      await host.getByRole("button", { name: /^Marcar listo Americano/ }).first().click();
+      await expect(host.getByRole("button", { name: /^Marcar listo Americano/ })).toHaveCount(0);
+      const remainingMs = Date.parse(orderCExpiresAt) - Date.now();
+      if (remainingMs > 0) await guestC.waitForTimeout(remainingMs + 1_000);
+
+      expect(await countTopicMessages(orderCCred.topic)).toBe(beforeExpiryCount);
+      expect(received).toEqual([]);
+      await expect(guestC.getByTestId("guest-ready-alert")).toHaveCount(0);
+    } finally {
+      held.client.disconnect();
+      await controlPost("/clock-offset", { reset: true });
     }
-
-    await host.getByRole("button", { name: /^Preparar Americano/ }).first().click();
-    await host.getByRole("button", { name: /^Marcar listo Americano/ }).first().click();
-    await expect(host.getByRole("button", { name: /^Marcar listo Americano/ })).toHaveCount(0);
-    await guestC.waitForTimeout(1_000);
-
-    expect(await countTopicMessages(`coffee:order:${orderC}`)).toBe(beforeExpiryCount);
-    expect((await guestC.request.get(`${guestUrl}/api/guest/orders/${orderC}/realtime`)).status()).toBe(404);
-    expect((await guestC.request.get(`${guestUrl}/api/guest/orders/${orderC}`)).status()).toBe(404);
-    await expect(guestC.getByTestId("guest-ready-alert")).toHaveCount(0);
 
     const refreshButton = guestC.getByRole("button", { name: "Actualizar estado" });
     if (await refreshButton.isVisible()) {

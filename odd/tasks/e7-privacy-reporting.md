@@ -1,6 +1,6 @@
 # E7 · Privacy and reporting
 Objective: Implement and verify E7 locally from merged E6 `7f878d2`. No hosted/provider mutations, real credentials, network downloads, publishing, or E8.
-Branch: `feat/e7-privacy-reporting` · Strategy: `ask-on-risk` · Forecast: ~950 authored lines · Runners: Vitest, Playwright, disposable PostgreSQL and Realtime.
+Branch: `feat/e7-privacy-reporting` · Strategy: `ask-on-risk` · Status: local checks passed · Forecast: ~950 authored lines · Runners: Vitest, Playwright, disposable PostgreSQL and Realtime.
 
 ## Specs
 
@@ -13,8 +13,8 @@ Branch: `feat/e7-privacy-reporting` · Strategy: `ask-on-risk` · Forecast: ~950
 
 - **T1** · S1, S3–S4 · inline: SQL retention and shared reporting contract, PostgreSQL boundary and replay tests · local checks passed; native review declined · `68c89ce` · Risk: items 1, 2, 4 (deletion, database grants, atomic rollup).
 - **T2** · S3–S4 · inline: server and admin reporting against T1 · local checks passed; native review approved and acknowledged · `eb66d4a` · Risk: item 2 (host authorization).
-- **T3** · S1 · inline: opt-in scheduler and recovery runbook against T1 · local scheduler and monitoring probes passed; native assessment next · Risk: items 1, 5 (retention and scheduler).
-- **T4** · S1–S4 · inline: verify E7 against disposable PostgreSQL, Realtime and browser; independent verification · local exact-expiry and full checks passed; uncommitted · Risk: item 2 (private-channel boundary if code changes needed).
+- **T3** · S1 · inline: opt-in scheduler and recovery runbook against T1 · local scheduler and monitoring probes passed; native review declined · `22cadef` · Risk: items 1, 5 (retention and scheduler).
+- **T4** · S1–S4 · inline: verify E7 against disposable PostgreSQL, Realtime and browser; independent verification · local exact-expiry and full checks passed · Risk: none (existing runtime unchanged; isolated test fixture only).
 
 ## Log
 
@@ -28,3 +28,4 @@ Branch: `feat/e7-privacy-reporting` · Strategy: `ask-on-risk` · Forecast: ~950
 - **L8:** T4 extended the real E6 fixture: guest owned channel subscribed, GET allowed 1 ms before expiry, GET/cancel/renewal denied exactly at expiry while the name row still existed, and host completed the drink without a private broadcast or alert. E6 disposable fixture 1 passed in 39.0s. Baseline-wide `pnpm check` passed (218 tests, 26 files, build and static checks), default Playwright 6 passed/3 fixture-gated, E3 PostgreSQL passed.
 - **L9:** E4 disposable browser check passed separately (1); the E5 and E6 fixture-gated scenarios also passed separately. `pnpm verify:secrets:canary` passed for 47 assets and six synthetic canary values. No hosted access, push, deploy, or E8.
 - **L10:** User: “granted” for `eb66d4a`. Four native lenses admitted; approved with no blockers, exact acknowledgement succeeded and consumed authority. Non-blocking follow-ups: make the inclusive limit constant explicit and test overlapping report responses. No correction or change to the reviewed candidate. T3 rollback before installation is reverting the ops files; if deliberately installed later, unschedule with the same role. Stopping the job does not reverse already-deleted records.
+- **L11:** User: “declined” for `22cadef`. Exact candidate START returned `declined_this_candidate`. Future reviews stay enabled. T4 changes only the disposable fixture and test; no production guest or Realtime source changes were needed. Rollback is reverting that test extension.
