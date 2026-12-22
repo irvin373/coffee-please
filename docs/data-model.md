@@ -45,4 +45,6 @@ Issue a separate cryptographically random bearer token per order. Use a host-onl
 
 Count each ready item once, excluding cancellations. Average preparation time is the sum of ready minus started durations divided by timed items, not an average of daily averages. Count distinct fulfilled orders separately from drinks. Make aggregation idempotent and verify totals before deleting source rows.
 
+The host’s **Ver informes** screen accepts an inclusive date range of up to 90 days. The screen requests `GET /api/admin/reporting?from=YYYY-MM-DD&through=YYYY-MM-DD` through the authenticated admin app. Older ranges still return archived totals, while individual history is available only for the most recent 90 days. History shows the local day, drink, customization and status, not customer labels or order identifiers. Drink totals use the ready day; fulfilled orders use the day their last item became terminal, provided at least one drink was ready. A missing average means no timed drinks.
+
 References: [Supabase row security](https://supabase.com/docs/guides/database/postgres/row-level-security), [backups](https://supabase.com/docs/guides/platform/backups), [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).

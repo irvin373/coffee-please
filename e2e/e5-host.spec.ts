@@ -64,9 +64,33 @@ test("only the allowed host operates service and individual drinks", async ({ br
     await expect(host.getByRole("alert").filter({ hasText: "El estado de la bebida cambió" })).toBeVisible();
     await expect(host.getByRole("button", { name: /^Preparar Espresso/ })).toHaveCount(0);
 
+    await host.getByRole("link", { name: "Ver informes" }).click();
+    await expect(host.getByRole("heading", { name: "Informes", exact: true })).toBeVisible();
+    const reportParams = new URLSearchParams({
+      from: await host.getByLabel("Desde").inputValue(),
+      through: await host.getByLabel("Hasta").inputValue(),
+    });
+    const reportingUrl = `${admin}/api/admin/reporting?${reportParams}`;
+    const reportResponse = await host.request.get(reportingUrl);
+    expect(reportResponse.status()).toBe(200);
+    expect(reportResponse.headers()["cache-control"]).toBe("private, no-store");
+    const reportData = await reportResponse.json();
+    expect(reportData.report).toMatchObject({
+      fulfilledOrders: 1, servedDrinks: 1, timedDrinks: 1,
+      history: [{ items: [{ recipeKey: "latte", status: "ready" }, { recipeKey: "espresso", status: "cancelled" }] }],
+    });
+    expect(JSON.stringify(reportData)).not.toContain("Prueba E5");
+    const history = host.getByRole("heading", { name: "Historial anónimo" }).locator("..");
+    await expect(history.getByText(/Latte.*Listo/)).toBeVisible();
+    await expect(history.getByText(/Espresso.*Cancelado/)).toBeVisible();
+    await expect(host.getByText("Prueba E5")).toHaveCount(0);
+    expect((await wrong.request.get(reportingUrl)).status()).toBe(401);
+
+    await host.getByRole("link", { name: "Volver al panel" }).click();
     await host.getByRole("button", { name: "Cerrar sesión" }).click();
     await expect(host.getByRole("button", { name: "Iniciar sesión con Google" })).toBeVisible();
     expect((await host.request.get(`${admin}/api/admin/operations`)).status()).toBe(401);
+    expect((await host.request.get(reportingUrl)).status()).toBe(401);
   } finally {
     await Promise.all([wrongContext.close(), hostContext.close(), guestContext.close()]);
   }
