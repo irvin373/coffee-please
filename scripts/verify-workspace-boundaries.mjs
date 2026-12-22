@@ -60,12 +60,13 @@ const rules = [
       /\bprocess\.env\b/,
       /\bwindow\b/,
       /\bdocument\b/,
+      /\bREALTIME_SIGNING_PRIVATE_KEY_JWK\b/,
     ],
     reason: "packages/domain must remain pure (no browser state, UI, or server env)",
   },
   {
     scope: "packages/ui/src",
-    forbidden: [/@coffee-please\/server/, /\bprocess\.env\b/],
+    forbidden: [/@coffee-please\/server/, /\bprocess\.env\b/, /\bREALTIME_SIGNING_PRIVATE_KEY_JWK\b/],
     reason: "packages/ui must not import server packages or read server env",
   },
   {

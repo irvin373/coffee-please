@@ -1,3 +1,4 @@
+import { generateKeyPairSync, randomUUID, type JsonWebKey } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { assertServerOnly } from "./boundary.js";
 import {
@@ -9,6 +10,26 @@ import {
   type SqlQueryResult,
   type SqlSessionContext,
 } from "./db.js";
+
+export interface DisposableRealtimeKeyPair {
+  readonly privateKeyJwkJson: string;
+  readonly publicJwk: JsonWebKey & { readonly kid: string; readonly alg: "ES256"; readonly use: "sig" };
+  readonly jwksJson: string;
+}
+
+export function generateDisposableRealtimeKeyPair(
+  kid = `local-e6-${randomUUID()}`,
+): DisposableRealtimeKeyPair {
+  assertServerOnly();
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const privateJwk = { ...privateKey.export({ format: "jwk" }), kid, alg: "ES256" as const, use: "sig" as const };
+  const publicJwk = { ...publicKey.export({ format: "jwk" }), kid, alg: "ES256" as const, use: "sig" as const };
+  return {
+    privateKeyJwkJson: JSON.stringify(privateJwk),
+    publicJwk,
+    jwksJson: JSON.stringify({ keys: [publicJwk] }),
+  };
+}
 
 export interface DisposablePostgresOptions {
   readonly authorizedHostEmail?: string;
