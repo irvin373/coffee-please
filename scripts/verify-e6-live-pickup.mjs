@@ -385,8 +385,68 @@ try {
   }
 
   const migrations = new URL("../supabase/migrations/", import.meta.url);
+  const hostedPermissions = process.argv.includes("--hosted-permissions");
+  const migrationSql = (query) =>
+    docker(["exec", "-i", dbContainer, "psql", "-U", "postgres", "-d", "postgres", "-1", "-q", "-v", "ON_ERROR_STOP=1", "-f", "-"], query);
+  if (hostedPermissions) {
+    // Model hosted ownership and grant options, using native Supabase policy delegation.
+    sql(`
+      ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE realtime.messages OWNER TO supabase_realtime_admin;
+      ALTER FUNCTION realtime.send(jsonb,text,text,boolean) OWNER TO supabase_realtime_admin;
+      ALTER FUNCTION realtime.topic() OWNER TO supabase_realtime_admin;
+      GRANT USAGE ON SCHEMA realtime TO postgres WITH GRANT OPTION;
+      GRANT SELECT, INSERT ON realtime.messages TO postgres WITH GRANT OPTION;
+      GRANT SELECT, INSERT ON realtime.messages TO anon, authenticated;
+      GRANT EXECUTE ON FUNCTION realtime.send(jsonb,text,text,boolean), realtime.topic() TO PUBLIC;
+    `);
+    assert.equal(sqlValue(`
+      SELECT NOT r.rolsuper AND r.rolcreaterole
+        AND NOT pg_has_role('postgres', 'supabase_realtime_admin', 'USAGE')
+        AND current_setting('supautils.policy_grants')::jsonb -> 'postgres' ? 'realtime.messages'
+      FROM pg_roles r WHERE r.rolname = 'postgres'
+    `), "t");
+    assert.throws(() => migrationSql("ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;"),
+      /must be owner of table messages/);
+  }
   for (const file of readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort()) {
-    sql(readFileSync(new URL(file, migrations), "utf8"));
+    (hostedPermissions ? migrationSql : sql)(readFileSync(new URL(file, migrations), "utf8"));
+    if (hostedPermissions) {
+      assert.equal(sqlValue("SELECT NOT has_schema_privilege('coffee_owner', 'public', 'CREATE')"), "t",
+        `Temporary schema CREATE must not survive ${file}`);
+      console.log(`Applied ${file} in a separate non-superuser transaction`);
+    }
+  }
+  if (hostedPermissions) {
+    assert.equal(sqlValue(`
+      SELECT bool_and(pg_get_userbyid(relowner) = 'coffee_owner' AND relrowsecurity AND relforcerowsecurity)
+      FROM pg_class WHERE relnamespace = 'public'::regnamespace
+        AND relname IN ('orders', 'pickup_names', 'order_access', 'order_items')
+    `), "t");
+    assert.equal(sqlValue(`
+      SELECT pg_get_userbyid(proowner) = 'coffee_owner' AND prosecdef
+      FROM pg_proc WHERE oid = 'public.cleanup_order_retention()'::regprocedure
+    `), "t");
+    assert.throws(() => migrationSql(`
+      SET LOCAL ROLE authenticated;
+      INSERT INTO realtime.messages (topic, extension, event, private)
+      VALUES ('coffee:menu', 'broadcast', 'changed', true);
+    `), /violates row-level security/);
+    assert.equal(sqlValue(`
+      SELECT count(*) = 0 FROM realtime.messages WHERE event = 'hosted-permission-probe'
+    `), "t");
+    migrationSql(`
+      SET LOCAL ROLE authenticated;
+      SELECT realtime.send('{}', 'hosted-permission-probe', 'coffee:menu', true);
+    `);
+    assert.equal(sqlValue(`
+      SELECT count(*) = 0 FROM realtime.messages WHERE event = 'hosted-permission-probe'
+    `), "t", "Hosted executable realtime.send must not let authenticated clients publish");
+    assert.equal(sqlValue(`
+      SELECT NOT pg_has_role('coffee_guest_app', 'coffee_owner', 'MEMBER')
+        AND NOT pg_has_role('coffee_admin_app', 'coffee_owner', 'MEMBER')
+        AND NOT pg_has_role('coffee_realtime', 'coffee_owner', 'MEMBER')
+    `), "t");
   }
   sql(`
     ALTER ROLE coffee_guest_app PASSWORD '${password}';

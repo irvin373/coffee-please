@@ -1,4 +1,21 @@
 -- E7: archive only aggregate facts; keep live and archived facts disjoint.
+-- PostgreSQL 17 requires the new owner to have CREATE on the containing schema.
+-- Keep only pre-existing CREATE privileges after this migration.
+DO $$
+DECLARE
+  needs_create boolean := NOT pg_catalog.has_schema_privilege('coffee_owner', 'public', 'CREATE')
+    AND NOT (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user);
+BEGIN
+  IF needs_create THEN
+    GRANT CREATE ON SCHEMA public TO coffee_owner;
+    IF NOT pg_catalog.has_schema_privilege('coffee_owner', 'public', 'CREATE') THEN
+      RAISE EXCEPTION 'Migration role cannot grant CREATE on public to coffee_owner';
+    END IF;
+  END IF;
+  PERFORM pg_catalog.set_config('coffee_migration.granted_owner_create', needs_create::text, false);
+END
+$$;
+
 CREATE FUNCTION public.reporting_drink_totals(p_orders uuid[])
 RETURNS TABLE (
   day date, recipe_key text, sweetness text, ice text, extra_shot boolean,
@@ -161,3 +178,13 @@ REVOKE ALL ON FUNCTION public.reporting_drink_totals(uuid[]),
   public.read_host_reporting(date, date)
   FROM PUBLIC, anon, authenticated, coffee_guest_app, coffee_admin_app;
 GRANT EXECUTE ON FUNCTION public.read_host_reporting(date, date) TO coffee_admin_app;
+
+-- Remove only the schema privilege this migration granted.
+DO $$
+BEGIN
+  IF pg_catalog.current_setting('coffee_migration.granted_owner_create', true) = 'true' THEN
+    REVOKE CREATE ON SCHEMA public FROM coffee_owner;
+  END IF;
+  RESET coffee_migration.granted_owner_create;
+END
+$$;

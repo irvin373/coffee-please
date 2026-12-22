@@ -25,6 +25,35 @@ $$;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC, anon, authenticated, coffee_guest_app, coffee_admin_app;
 GRANT USAGE ON SCHEMA public TO coffee_owner, anon, authenticated, coffee_guest_app, coffee_admin_app;
 
+-- Only the database migration principal inherits application ownership. Supabase's
+-- CLI runs as postgres, even when the connection uses a temporary login role.
+DO $$
+BEGIN
+  IF NOT (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user)
+     AND NOT (pg_catalog.pg_has_role(current_user, 'coffee_owner', 'SET')
+              AND pg_catalog.pg_has_role(current_user, 'coffee_owner', 'USAGE')) THEN
+    GRANT coffee_owner TO CURRENT_USER WITH INHERIT TRUE, SET TRUE;
+  END IF;
+END
+$$;
+
+-- PostgreSQL 17 requires the new owner to have CREATE on the containing schema.
+-- Keep only pre-existing CREATE privileges after this migration.
+DO $$
+DECLARE
+  needs_create boolean := NOT pg_catalog.has_schema_privilege('coffee_owner', 'public', 'CREATE')
+    AND NOT (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user);
+BEGIN
+  IF needs_create THEN
+    GRANT CREATE ON SCHEMA public TO coffee_owner;
+    IF NOT pg_catalog.has_schema_privilege('coffee_owner', 'public', 'CREATE') THEN
+      RAISE EXCEPTION 'Migration role cannot grant CREATE on public to coffee_owner';
+    END IF;
+  END IF;
+  PERFORM pg_catalog.set_config('coffee_migration.granted_owner_create', needs_create::text, false);
+END
+$$;
+
 -- Protected internal configuration tables (zero grants to runtime roles)
 CREATE TABLE public.clock_config (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton = true),
@@ -1060,14 +1089,19 @@ CREATE POLICY daily_metrics_host_select
   TO authenticated, coffee_admin_app
   USING (public.is_authorized_host());
 
--- Explicit least-privilege grants (revoke everything from PUBLIC first)
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, anon, authenticated, coffee_guest_app, coffee_admin_app;
-REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated, coffee_guest_app, coffee_admin_app;
+-- Do not alter privileges on unrelated objects in a hosted public schema.
+REVOKE ALL ON TABLE public.clock_config, public.host_authorization_config,
+  public.service, public.drinks, public.orders, public.pickup_names,
+  public.order_access, public.order_items, public.daily_orders, public.daily_metrics
+  FROM PUBLIC, anon, authenticated, coffee_guest_app, coffee_admin_app;
+REVOKE ALL ON FUNCTION public.effective_now(), public.is_authorized_host(),
+  public.has_valid_guest_token(uuid), public.enforce_pickup_names_expiry(),
+  public.enforce_order_access_expiry(), public.enforce_complete_order_aggregate(),
+  public.enforce_order_item_transition(), public.increment_order_revision_on_item_transition(),
+  public.guest_submit_order(uuid, text, text, text, text, jsonb)
+  FROM PUBLIC, anon, authenticated, coffee_guest_app, coffee_admin_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated, coffee_guest_app, coffee_admin_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM PUBLIC, anon, authenticated, coffee_guest_app, coffee_admin_app;
-
--- Owner privileges for narrow SECURITY DEFINER operations
-GRANT ALL ON ALL TABLES IN SCHEMA public TO coffee_owner;
 
 -- Public read projection: service and drinks only
 GRANT SELECT (singleton, accepting_orders, revision)
@@ -1138,3 +1172,13 @@ GRANT EXECUTE ON FUNCTION public.is_authorized_host()
 
 GRANT EXECUTE ON FUNCTION public.guest_submit_order(uuid, text, text, text, text, jsonb)
   TO coffee_guest_app, coffee_owner;
+
+-- Remove only the schema privilege this migration granted.
+DO $$
+BEGIN
+  IF pg_catalog.current_setting('coffee_migration.granted_owner_create', true) = 'true' THEN
+    REVOKE CREATE ON SCHEMA public FROM coffee_owner;
+  END IF;
+  RESET coffee_migration.granted_owner_create;
+END
+$$;
