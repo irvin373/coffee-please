@@ -219,6 +219,31 @@ describe("E6 realtime broadcast policies, signals, and scoped ES256 credentials"
       exp: expiredExp,
     })).rows).toEqual([]);
 
+    // Omitted, null, string, boolean, and out-of-range exp claims must fail closed on all topics
+    for (const topic of ["coffee:menu", "coffee:host", orderTopic]) {
+      for (const badExp of [undefined, null, "9999999999", true, 1e30]) {
+        const claims: Record<string, unknown> = {
+          role: "coffee_realtime",
+          coffee_topic: topic,
+          coffee_scope: "receive",
+        };
+        if (badExp !== undefined) {
+          claims.exp = badExp;
+        }
+        expect((await readTopic(topic, claims)).rows).toEqual([]);
+      }
+    }
+
+    // Calling realtime.send directly is denied for all browser/app/realtime roles
+    for (const deniedRole of ["coffee_realtime", "coffee_guest_app", "coffee_admin_app", "anon", "authenticated"] as const) {
+      await expect(
+        disposableDb.queryAsRole(
+          deniedRole as never,
+          `SELECT realtime.send('{}'::jsonb, 'changed', 'coffee:menu', true)`,
+        ),
+      ).rejects.toThrow(/permission denied/i);
+    }
+
     expect((await readTopic("coffee:menu", {
       role: "authenticated",
       coffee_topic: "coffee:menu",

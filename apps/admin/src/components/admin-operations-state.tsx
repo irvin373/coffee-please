@@ -183,6 +183,7 @@ export function useAdminOperations(realtimeConfig?: RealtimePublicConfig) {
         },
         onCredentialDenied: () => {
           setLiveStatus("denied");
+          void run();
         },
       });
       subscriptionRef.current = subscription;
