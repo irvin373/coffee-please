@@ -26,7 +26,7 @@ function readAuthConfig() {
     const { appOrigin, authorizedHostEmail } = readAdminServerConfig(process.env);
     const { supabaseUrl, supabasePublishableKey } = readPublicBrowserConfig(process.env);
     if (!supabaseUrl || !supabasePublishableKey) return null;
-    const origin = readAdminOrigin(appOrigin);
+    const origin = readAdminOrigin(appOrigin, process.env);
     const secure = origin.protocol === "https:";
     return {
       origin, authorizedHostEmail, supabaseUrl, supabasePublishableKey, secure,

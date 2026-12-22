@@ -28,11 +28,23 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 let database: SqlDatabase | undefined;
 
+function isLocalDevelopmentTier(): boolean {
+  const vercelEnv = process.env.VERCEL_ENV?.trim();
+  return !vercelEnv || vercelEnv === "development";
+}
+
 function readConfig(): GuestServerConfig {
   const config = readGuestServerConfig(process.env);
-  const url = new URL(config.appOrigin);
-  const validProtocol = url.protocol === "https:" ||
-    (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
+  let url: URL;
+  try {
+    url = new URL(config.appOrigin);
+  } catch {
+    throw new Error("Invalid guest server configuration.");
+  }
+  const loopback = LOOPBACK_HOSTS.has(url.hostname.toLowerCase());
+  const validProtocol = loopback
+    ? isLocalDevelopmentTier() && (url.protocol === "http:" || url.protocol === "https:")
+    : url.protocol === "https:";
   if (!validProtocol || url.origin !== config.appOrigin || config.orderTokenSecret.length < 16) {
     throw new Error("Invalid guest server configuration.");
   }
@@ -52,7 +64,11 @@ export async function loadGuestMenu(): Promise<GuestMenuLoad> {
   try {
     const boundary = getBoundaryStatus("guest", process.env);
     if (!boundary.configured) {
-      return { status: boundary.missingKeys.length === 3 ? "unconfigured" : "unavailable" };
+      const canPreviewUnconfigured =
+        isLocalDevelopmentTier() &&
+        boundary.missingKeys.length === 3 &&
+        (!boundary.issues || boundary.issues.length === 0);
+      return { status: canPreviewUnconfigured ? "unconfigured" : "unavailable" };
     }
     const config = readConfig();
     const availability = await getPublicMenuAvailability(getDatabase(config), "coffee_guest_app");

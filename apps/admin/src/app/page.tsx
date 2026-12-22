@@ -24,15 +24,27 @@ function readAdminRealtimePublicConfig() {
   }
 }
 
+function readAdminPublicAuthConfig() {
+  try {
+    const auth = readPublicBrowserConfig(process.env);
+    if (!auth.supabaseUrl || !auth.supabasePublishableKey) {
+      return null;
+    }
+    return auth;
+  } catch {
+    return null;
+  }
+}
+
 export default async function AdminHomePage({
   searchParams,
 }: {
   searchParams: Promise<{ auth?: string | string[] }>;
 }) {
   const boundary = getBoundaryStatus("admin", process.env);
-  const auth = readPublicBrowserConfig(process.env);
+  const auth = boundary.configured ? readAdminPublicAuthConfig() : null;
   const { auth: authResult } = await searchParams;
-  const serverConfigured = Boolean(boundary.configured && auth.supabaseUrl && auth.supabasePublishableKey);
+  const serverConfigured = Boolean(boundary.configured && auth);
 
   return (
     <AdminShell
