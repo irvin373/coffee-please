@@ -21,6 +21,9 @@
     "verify:fanout": "node scripts/verify-shared-fanout.mjs",
     "verify:secrets": "node scripts/verify-no-browser-secrets.mjs",
     "verify:secrets:canary": "node scripts/verify-canary-secret-isolation.mjs",
+    "verify:e8:env": "node scripts/verify-e8-env.mjs",
+    "verify:e8:rollback-restore": "node --test scripts/verify-e8-rollback-restore.test.mjs && node scripts/verify-e8-rollback-restore.mjs",
+    "verify:e8:readiness": "node --test scripts/verify-e8-release-readiness.test.mjs && node scripts/verify-e8-release-readiness.mjs",
     "check": "pnpm typecheck && pnpm test && pnpm build && pnpm verify:boundaries && pnpm verify:fanout && pnpm verify:secrets"
   },
   "devDependencies": {
