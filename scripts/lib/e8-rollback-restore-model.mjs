@@ -30,11 +30,17 @@ export const REQUIRED_RESTORE_CLOSED_PHASES = Object.freeze([
 export const RETENTION_CRON_JOB_NAME = "coffee-order-retention";
 
 export function parseOrderRetentionStatusLine(rawLine) {
-  if (typeof rawLine !== "string" || rawLine.trim().length === 0) {
-    throw new TypeError("Expected a non-empty status line from order-retention-status.sql.");
+  if (typeof rawLine !== "string") {
+    throw new TypeError("Expected a status line string from order-retention-status.sql.");
   }
-  const trimmed = rawLine.trim();
-  const parts = trimmed.split("|");
+  const singleLine = rawLine.replace(/\r?\n$/, "");
+  if (singleLine.length === 0 || /[\r\n]/.test(singleLine)) {
+    throw new Error(
+      "Expected a single non-empty status line from order-retention-status.sql.",
+    );
+  }
+
+  const parts = singleLine.split("|");
   if (parts.length !== 8) {
     throw new Error(
       `Expected 8 pipe-delimited columns from order-retention-status.sql, received ${parts.length}.`,
@@ -51,17 +57,52 @@ export function parseOrderRetentionStatusLine(rawLine) {
     lastSuccessAt,
   ] = parts;
 
+  if (!/^\d+$/.test(overdueNamesRaw) || !/^\d+$/.test(overdueOrdersRaw)) {
+    throw new Error(
+      "overdue_names and overdue_orders must be non-negative integer strings.",
+    );
+  }
+
+  if (
+    !/^\d+(?:\.\d+)?$/.test(oldestNameSecondsRaw) ||
+    !/^\d+(?:\.\d+)?$/.test(oldestOrderSecondsRaw)
+  ) {
+    throw new Error(
+      "oldest_name_seconds and oldest_order_seconds must be finite non-negative numeric strings.",
+    );
+  }
+
+  if (activeRaw !== "" && activeRaw !== "t" && activeRaw !== "f") {
+    throw new Error(
+      `Invalid pg_cron active flag in order-retention-status.sql output: ${activeRaw}`,
+    );
+  }
+
+  const overdueNames = Number(overdueNamesRaw);
+  const overdueOrders = Number(overdueOrdersRaw);
+  const oldestNameSeconds = Number(oldestNameSecondsRaw);
+  const oldestOrderSeconds = Number(oldestOrderSecondsRaw);
+
+  if (
+    !Number.isSafeInteger(overdueNames) ||
+    !Number.isSafeInteger(overdueOrders) ||
+    !Number.isFinite(oldestNameSeconds) ||
+    !Number.isFinite(oldestOrderSeconds)
+  ) {
+    throw new Error("Numeric values in order-retention-status.sql output are out of range.");
+  }
+
   return {
-    overdueNames: Number.parseInt(overdueNamesRaw, 10),
-    overdueOrders: Number.parseInt(overdueOrdersRaw, 10),
-    oldestNameSeconds: Number.parseFloat(oldestNameSecondsRaw),
-    oldestOrderSeconds: Number.parseFloat(oldestOrderSecondsRaw),
+    overdueNames,
+    overdueOrders,
+    oldestNameSeconds,
+    oldestOrderSeconds,
     jobPresent: activeRaw === "t" || activeRaw === "f",
     active: activeRaw === "t",
     lastRunStatus,
     lastFinishedAt,
     lastSuccessAt,
-    rawStatusLine: trimmed,
+    rawStatusLine: singleLine,
   };
 }
 
@@ -75,6 +116,32 @@ function hasExactSteps(actualSteps, expectedSteps) {
     actualSteps.length === expectedSteps.length &&
     expectedSteps.every((step, index) => actualSteps[index] === step)
   );
+}
+
+function collectInspectableStrings(value, output, seen = new WeakSet()) {
+  if (typeof value === "string") {
+    output.push(value);
+    return;
+  }
+  if (!value || typeof value !== "object") {
+    return;
+  }
+  if (seen.has(value)) {
+    return;
+  }
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    for (const element of value) {
+      collectInspectableStrings(element, output, seen);
+    }
+    return;
+  }
+
+  for (const [key, nested] of Object.entries(value)) {
+    output.push(key);
+    collectInspectableStrings(nested, output, seen);
+  }
 }
 
 function collectPickupNameLeaks(evidence, errors) {
@@ -92,14 +159,52 @@ function collectPickupNameLeaks(evidence, errors) {
   }
 
   const { knownPickupNames, ...inspectable } = evidence;
+  const rawStrings = [];
+  collectInspectableStrings(inspectable, rawStrings);
+  const loweredStrings = rawStrings.map((entry) => entry.toLowerCase());
   const serialized = JSON.stringify(inspectable).toLowerCase();
+
   for (const rawName of knownPickupNames) {
     const normalized = rawName.trim().toLowerCase();
-    if (serialized.includes(normalized)) {
+    if (
+      loweredStrings.some((candidate) => candidate.includes(normalized)) ||
+      serialized.includes(normalized)
+    ) {
       errors.push("Serialized rehearsal summary leaked a synthetic pickup name.");
       return;
     }
   }
+}
+
+function collectWindowDays(report) {
+  const days = [];
+  if (typeof report.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(report.from)) {
+    days.push(report.from);
+  }
+  if (typeof report.through === "string" && /^\d{4}-\d{2}-\d{2}$/.test(report.through)) {
+    if (typeof report.from === "string" && report.through < report.from) {
+      throw new Error(
+        `Invalid read_host_reporting window range: ${report.from} > ${report.through}.`,
+      );
+    }
+    days.push(report.through);
+  }
+  for (const line of report.breakdown ?? []) {
+    if (line && line.day !== undefined && line.day !== null) {
+      days.push(String(line.day));
+    }
+  }
+  for (const entry of report.daily ?? []) {
+    if (entry && entry.day !== undefined && entry.day !== null) {
+      days.push(String(entry.day));
+    }
+  }
+  for (const entry of report.history ?? []) {
+    if (entry && entry.day !== undefined && entry.day !== null) {
+      days.push(String(entry.day));
+    }
+  }
+  return days;
 }
 
 export function summarizeHostReportingWindows(windows) {
@@ -115,11 +220,27 @@ export function summarizeHostReportingWindows(windows) {
   const dailyMap = new Map();
   const drinksMap = new Map();
   const breakdown = [];
+  const observedSpans = [];
 
   for (const report of windows) {
     if (!report || typeof report !== "object") {
       throw new TypeError("Each read_host_reporting window must be an object.");
     }
+
+    const windowDays = collectWindowDays(report).sort();
+    if (windowDays.length > 0) {
+      const minDay = windowDays[0];
+      const maxDay = windowDays[windowDays.length - 1];
+      for (const prior of observedSpans) {
+        if (!(maxDay < prior.minDay || minDay > prior.maxDay)) {
+          throw new Error(
+            `Reporting windows must be disjoint; detected overlapping day spans [${prior.minDay}, ${prior.maxDay}] and [${minDay}, ${maxDay}].`,
+          );
+        }
+      }
+      observedSpans.push({ minDay, maxDay });
+    }
+
     fulfilledOrders += Number(report.fulfilledOrders ?? 0);
     servedDrinks += Number(report.servedDrinks ?? 0);
     timedDrinks += Number(report.timedDrinks ?? 0);
@@ -226,11 +347,11 @@ export function summarizeHostReportingWindows(windows) {
           : null,
     }));
 
-  const history = [...windows]
-    .reverse()
+  const history = windows
     .flatMap((report) =>
       Array.isArray(report.history) ? structuredClone(report.history) : [],
-    );
+    )
+    .sort((left, right) => String(right.day).localeCompare(String(left.day)));
 
   return {
     fulfilledOrders,
@@ -545,8 +666,50 @@ export function evaluateRestoreBeforeAccess(evidence) {
   if (!preReport || typeof preReport !== "object" || !postReport || typeof postReport !== "object") {
     errors.push("Both preRestoreReport and postCleanupReport are required.");
   } else {
-    if (!Number.isInteger(preReport.fulfilledOrders) || preReport.fulfilledOrders < 1) {
-      errors.push("preRestoreReport.fulfilledOrders must be >= 1.");
+    for (const [label, report] of [
+      ["preRestoreReport", preReport],
+      ["postCleanupReport", postReport],
+    ]) {
+      if (!Number.isInteger(report.fulfilledOrders) || report.fulfilledOrders < 1) {
+        errors.push(`${label}.fulfilledOrders must be an integer >= 1.`);
+      }
+      if (
+        !Number.isInteger(report.servedDrinks) ||
+        !Number.isInteger(report.fulfilledOrders) ||
+        report.servedDrinks < report.fulfilledOrders
+      ) {
+        errors.push(`${label}.servedDrinks must be an integer >= fulfilledOrders.`);
+      }
+      if (
+        !Number.isInteger(report.timedDrinks) ||
+        report.timedDrinks < 0 ||
+        !Number.isInteger(report.servedDrinks) ||
+        report.timedDrinks > report.servedDrinks
+      ) {
+        errors.push(`${label}.timedDrinks must satisfy 0 <= timedDrinks <= servedDrinks.`);
+      }
+      if (report.timedDrinks === 0) {
+        if (report.averagePreparationSeconds !== null) {
+          errors.push(`${label}.averagePreparationSeconds must be null when timedDrinks is 0.`);
+        }
+      } else if (
+        typeof report.averagePreparationSeconds !== "number" ||
+        !Number.isFinite(report.averagePreparationSeconds) ||
+        report.averagePreparationSeconds < 0
+      ) {
+        errors.push(
+          `${label}.averagePreparationSeconds must be a finite non-negative number when timedDrinks > 0.`,
+        );
+      }
+      if (!Array.isArray(report.breakdown) || report.breakdown.length < 1) {
+        errors.push(`${label}.breakdown must be a non-empty array.`);
+      }
+      if (report.daily !== undefined && (!Array.isArray(report.daily) || report.daily.length < 1)) {
+        errors.push(`${label}.daily must be a non-empty array when provided.`);
+      }
+      if (report.drinks !== undefined && (!Array.isArray(report.drinks) || report.drinks.length < 1)) {
+        errors.push(`${label}.drinks must be a non-empty array when provided.`);
+      }
     }
     for (const metric of [
       "fulfilledOrders",

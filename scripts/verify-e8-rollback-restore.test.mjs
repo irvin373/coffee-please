@@ -655,3 +655,177 @@ describe("summarizeHostReportingWindows and evaluateRestoreBeforeAccess", () => 
     assert.equal(appliedMigration.ok, true, appliedMigration.errors.join("; "));
   });
 });
+
+describe("S2 verifier regression probes (window overlap, status parsing, report completeness, and escaped PII leaks)", () => {
+  it("rejects overlapping read_host_reporting windows instead of double-counting totals", () => {
+    const overlappingWindow = {
+      fulfilledOrders: 1,
+      servedDrinks: 1,
+      timedDrinks: 1,
+      averagePreparationSeconds: 60,
+      breakdown: [
+        {
+          day: "2026-11-15",
+          recipeKey: "latte",
+          sweetness: "none",
+          ice: "none",
+          extraShot: false,
+          servedDrinks: 1,
+          timedDrinks: 1,
+          averagePreparationSeconds: 60,
+        },
+      ],
+      history: [
+        {
+          day: "2026-11-15",
+          items: [
+            {
+              recipeKey: "latte",
+              sweetness: "none",
+              ice: "none",
+              extraShot: false,
+              status: "ready",
+            },
+          ],
+        },
+      ],
+    };
+
+    assert.throws(
+      () =>
+        summarizeHostReportingWindows([
+          overlappingWindow,
+          structuredClone(overlappingWindow),
+        ]),
+      /overlap|duplicate|disjoint/i,
+    );
+  });
+
+  it("produces identical descending history ordering regardless of disjoint window input order", () => {
+    const [olderWindow, recentWindow] = buildSampleReportingWindows();
+    const olderWithHistory = {
+      ...olderWindow,
+      history: [
+        {
+          day: "2026-10-15",
+          items: [
+            {
+              recipeKey: "latte",
+              sweetness: "none",
+              ice: "none",
+              extraShot: false,
+              status: "ready",
+            },
+          ],
+        },
+      ],
+    };
+
+    const oldestFirst = summarizeHostReportingWindows([olderWithHistory, recentWindow]);
+    const newestFirst = summarizeHostReportingWindows([recentWindow, olderWithHistory]);
+    assert.deepEqual(newestFirst, oldestFirst);
+    assert.deepEqual(
+      newestFirst.history.map((entry) => entry.day),
+      ["2026-12-22", "2026-12-19", "2026-12-19", "2026-10-15"],
+    );
+  });
+
+  it("rejects malformed numeric, negative, empty, boolean, and multi-line inputs in parseOrderRetentionStatusLine", () => {
+    for (const invalidLine of [
+      "0corrupt|0bad|0junk|0trash|t|succeeded|2026-12-22 04:55:00+00|2026-12-22 04:55:00+00",
+      "0.9|0|0|0|t|succeeded|2026-12-22 04:55:00+00|2026-12-22 04:55:00+00",
+      "-1|0|0|0|t|succeeded|2026-12-22 04:55:00+00|2026-12-22 04:55:00+00",
+      "0|0|-0.5|0|t|succeeded|2026-12-22 04:55:00+00|2026-12-22 04:55:00+00",
+      "0|0|0|0|invalid|succeeded|2026-12-22 04:55:00+00|2026-12-22 04:55:00+00",
+      "||||t|succeeded|2026-12-22 04:55:00+00|2026-12-22 04:55:00+00",
+      "0|0|0|0|t|succeeded|2026-12-22 04:55:00+00|2026-12-22 04:55:00+00\nextra",
+    ]) {
+      assert.throws(
+        () => parseOrderRetentionStatusLine(invalidLine),
+        `Expected parseOrderRetentionStatusLine to throw for: ${invalidLine}`,
+      );
+    }
+  });
+
+  it("rejects incomplete or impossible preRestoreReport and postCleanupReport payloads", () => {
+    const missingFields = evaluateRestoreBeforeAccess(
+      buildValidRestoreEvidence({
+        preRestoreReport: { fulfilledOrders: 2 },
+        postCleanupReport: { fulfilledOrders: 2 },
+      }),
+    );
+    assert.equal(missingFields.ok, false);
+
+    const zeroServedForFulfilled = evaluateRestoreBeforeAccess(
+      buildValidRestoreEvidence({
+        preRestoreReport: {
+          fulfilledOrders: 2,
+          servedDrinks: 0,
+          timedDrinks: 0,
+          averagePreparationSeconds: null,
+          breakdown: [],
+        },
+        postCleanupReport: {
+          fulfilledOrders: 2,
+          servedDrinks: 0,
+          timedDrinks: 0,
+          averagePreparationSeconds: null,
+          breakdown: [],
+        },
+      }),
+    );
+    assert.equal(zeroServedForFulfilled.ok, false);
+  });
+
+  it("detects leaked synthetic pickup names containing double quotes or backslashes", () => {
+    const quotedRollbackLeak = evaluateRollbackRehearsal(
+      buildValidRollbackEvidence({
+        knownPickupNames: ['Ana "La Jefa"'],
+        debugSummary: 'Reconciled order for Ana "La Jefa"',
+      }),
+    );
+    assert.equal(quotedRollbackLeak.ok, false);
+    assert.ok(quotedRollbackLeak.errors.some((err) => err.includes("pickup name")));
+
+    const backslashRestoreLeak = evaluateRestoreBeforeAccess(
+      buildValidRestoreEvidence({
+        knownPickupNames: ["O\\Brien"],
+        debugSummary: "Restored row for O\\Brien",
+      }),
+    );
+    assert.equal(backslashRestoreLeak.ok, false);
+    assert.ok(backslashRestoreLeak.errors.some((err) => err.includes("pickup name")));
+  });
+
+  it("rejects every individual closed-intake restore phase violation and premature zero cleanup pass", () => {
+    for (const phase of [
+      "restore",
+      "prePurgeCheck",
+      "retentionCleanup",
+      "statusCheck",
+      "reportingComparison",
+      "initialCronRun",
+    ]) {
+      const base = buildValidRestoreEvidence();
+      const verdict = evaluateRestoreBeforeAccess({
+        ...base,
+        intakeClosedPhases: {
+          ...base.intakeClosedPhases,
+          [phase]: false,
+        },
+      });
+      assert.equal(verdict.ok, false, `Expected failure when ${phase} is not closed`);
+    }
+
+    const prematureZeroPass = evaluateRestoreBeforeAccess(
+      buildValidRestoreEvidence({
+        cleanupPasses: [
+          { deletedNames: 0, deletedOrders: 0, separateTransaction: true },
+          { deletedNames: 4, deletedOrders: 2, separateTransaction: true },
+          { deletedNames: 0, deletedOrders: 0, separateTransaction: true },
+        ],
+      }),
+    );
+    assert.equal(prematureZeroPass.ok, false);
+  });
+});
