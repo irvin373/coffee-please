@@ -436,6 +436,29 @@ try {
         );
         return sendJson(response, 200, { ok: true });
       }
+      if (url.pathname === "/order-expiry-boundary") {
+        if (typeof body.orderId !== "string" || !uuidPattern.test(body.orderId) ||
+            !["before", "exact"].includes(body.boundary)) {
+          return sendJson(response, 400, { ok: false });
+        }
+        const offset = body.boundary === "before" ? "1 millisecond" : "0 seconds";
+        const orderId = body.orderId.toLowerCase();
+        const updated = sqlValue(`
+          WITH clock AS (
+            UPDATE public.clock_config c
+            SET test_clock_override = a.expires_at - interval '${offset}'
+            FROM public.order_access a
+            WHERE c.singleton AND a.order_id = '${orderId}'
+            RETURNING c.singleton
+          )
+          SELECT count(*) FROM clock;
+        `);
+        if (updated !== "1") return sendJson(response, 404, { ok: false });
+        const retainedNames = Number(sqlValue(`
+          SELECT count(*) FROM public.pickup_names WHERE order_id = '${orderId}';
+        `));
+        return sendJson(response, 200, { ok: true, retainedNames });
+      }
       if (url.pathname === "/count-topic-messages") {
         if (typeof body.topic !== "string" || !topicPattern.test(body.topic)) {
           return sendJson(response, 400, { ok: false });
