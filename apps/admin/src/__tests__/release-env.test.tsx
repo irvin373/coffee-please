@@ -129,4 +129,60 @@ describe("E8 S1 admin fail-closed origin, auth, and shell environment guards", (
     expect(screen.queryByText(/Entorno del servidor listo/)).not.toBeInTheDocument();
     expect(view.container.innerHTML).not.toContain(secretCanary);
   });
+
+  it("fails closed with 503 and zero secret leakage when COFFEE_PLEASE_MENU_PREVIEW=1 is set in deployed tier or ADMIN_DATABASE_URL uses query overrides or unscoped pooler username", async () => {
+    const adminOrigin = "https://preview-barra.coffeeplease.test";
+    const canaryPw = "canary_admin_query_override_pw_9932";
+    const validBase = {
+      VERCEL_ENV: "preview",
+      COFFEE_PLEASE_DATA_ENV: "development",
+      ADMIN_APP_ORIGIN: adminOrigin,
+      ADMIN_DATABASE_URL: `postgresql://coffee_admin_app.devref111:${canaryPw}@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
+      ADMIN_AUTHORIZED_HOST_EMAIL: "dev-host@coffeeplease.test",
+      NEXT_PUBLIC_SUPABASE_URL: "https://devref111.supabase.co",
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_dev_key",
+    };
+
+    const probes: Array<Record<string, string>> = [
+      { ...validBase, COFFEE_PLEASE_MENU_PREVIEW: "1" },
+      {
+        ...validBase,
+        ADMIN_DATABASE_URL: `postgresql://coffee_admin_app.devref111:${canaryPw}@aws-0-us-east-1.pooler.supabase.com:6543/postgres?user=postgres.devref111`,
+      },
+      {
+        ...validBase,
+        ADMIN_DATABASE_URL: `postgresql://coffee_admin_app:${canaryPw}@db.devref111.supabase.co:5432/postgres?host=127.0.0.1`,
+      },
+      {
+        ...validBase,
+        ADMIN_DATABASE_URL: `postgresql://coffee_admin_app:${canaryPw}@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
+      },
+    ];
+
+    for (const envCase of probes) {
+      vi.unstubAllEnvs();
+      for (const [k, v] of Object.entries(envCase)) {
+        vi.stubEnv(k, v);
+      }
+
+      const loginResponse = await login(
+        new NextRequest(`${adminOrigin}/auth/login`, {
+          method: "POST",
+          headers: { origin: adminOrigin },
+        }),
+      );
+      expect(loginResponse.status).toBe(503);
+      expect(loginResponse.headers.get("cache-control")).toContain("no-store");
+      expect(await loginResponse.text()).not.toContain(canaryPw);
+
+      const hostResult = await readAdminHost(
+        new NextRequest(`${adminOrigin}/api/admin/operations`),
+        new NextResponse(),
+      );
+      expect(hostResult).toEqual({ status: "unavailable" });
+      expect(JSON.stringify(hostResult)).not.toContain(canaryPw);
+    }
+
+    expect(sdk.createServerClient).not.toHaveBeenCalled();
+  });
 });

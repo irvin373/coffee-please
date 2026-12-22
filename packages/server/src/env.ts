@@ -109,6 +109,21 @@ const PRIVILEGED_JWT_ROLES = new Set([
 const MIN_GUEST_ORDER_TOKEN_SECRET_LENGTH = 16;
 const BASIC_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const FORBIDDEN_DB_QUERY_PARAMS = new Set([
+  "user",
+  "username",
+  "password",
+  "passfile",
+  "host",
+  "hostaddr",
+  "port",
+  "dbname",
+  "database",
+  "options",
+  "service",
+  "replication",
+]);
+
 function readTrimmed(env: EnvRecord, key: string): string | null {
   const raw = env[key];
   if (typeof raw !== "string") {
@@ -230,6 +245,15 @@ function evaluateEnvironmentTier(env: EnvRecord): TierEvaluation {
     });
   }
 
+  if (isDeployedTier && readTrimmed(env, "COFFEE_PLEASE_MENU_PREVIEW") === "1") {
+    issues.push({
+      code: "MENU_PREVIEW_FORBIDDEN_IN_DEPLOYED_TIER",
+      keys: ["COFFEE_PLEASE_MENU_PREVIEW", "VERCEL_ENV"],
+      message:
+        "COFFEE_PLEASE_MENU_PREVIEW=1 is forbidden when VERCEL_ENV is preview or production.",
+    });
+  }
+
   return {
     vercelEnv,
     dataEnv,
@@ -299,6 +323,11 @@ interface ParsedDatabaseInfo {
   readonly canonicalTarget: string;
 }
 
+function isSupabasePoolerHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === "pooler.supabase.com" || host.endsWith(".pooler.supabase.com");
+}
+
 function extractDatabaseSupabaseProjectRef(url: URL, decodedUsername: string): string | null {
   const host = url.hostname.toLowerCase();
   if (host.endsWith(".pooler.supabase.com") && host.length > ".pooler.supabase.com".length) {
@@ -344,6 +373,19 @@ function validateDatabaseUrlValue(
         message: `${key} must be a valid postgres: or postgresql: URL.`,
       },
     };
+  }
+
+  for (const paramKey of url.searchParams.keys()) {
+    if (FORBIDDEN_DB_QUERY_PARAMS.has(paramKey.trim().toLowerCase())) {
+      return {
+        info: null,
+        issue: {
+          code: "FORBIDDEN_DATABASE_QUERY_PARAM",
+          keys: [key],
+          message: `${key} must not override connection identity, host, port, database, or session options via query parameters.`,
+        },
+      };
+    }
   }
 
   if (isDeployedTier && isLoopbackHostname(url.hostname)) {
@@ -418,6 +460,17 @@ function validateDatabaseUrlValue(
   }
 
   const supabaseProjectRef = extractDatabaseSupabaseProjectRef(url, decodedUsername);
+  if (isSupabasePoolerHost(url.hostname) && (baseRole.length === 0 || supabaseProjectRef === null)) {
+    return {
+      info: null,
+      issue: {
+        code: "UNSCOPED_SUPABASE_POOLER_ROLE",
+        keys: [key],
+        message: `${key} on Supabase pooler hosts must specify a project-scoped username (<role>.<projectRef>).`,
+      },
+    };
+  }
+
   const canonicalTarget = computeCanonicalDatabaseTarget(url, supabaseProjectRef);
 
   return {
@@ -1019,14 +1072,6 @@ export function validateReleaseEnvironment(input: {
       code: "ADMIN_VERCEL_ENV_TARGET_MISMATCH",
       keys: ["VERCEL_ENV"],
       message: "Admin VERCEL_ENV does not match the requested deployment target.",
-    });
-  }
-
-  if (readTrimmed(guestEnv, "COFFEE_PLEASE_MENU_PREVIEW") === "1") {
-    issues.push({
-      code: "MENU_PREVIEW_FORBIDDEN_IN_DEPLOYED_TIER",
-      keys: ["COFFEE_PLEASE_MENU_PREVIEW", "VERCEL_ENV"],
-      message: "COFFEE_PLEASE_MENU_PREVIEW=1 is forbidden in preview and production.",
     });
   }
 

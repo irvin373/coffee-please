@@ -49,20 +49,47 @@ const {
 function parseCliArgs(argv) {
   let fromEnv = false;
   let target = null;
+  let targetSpecified = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--from-env") {
       fromEnv = true;
     } else if (arg.startsWith("--target=")) {
+      targetSpecified = true;
       target = arg.slice("--target=".length).trim();
-    } else if (arg === "--target" && typeof argv[i + 1] === "string") {
-      target = argv[i + 1].trim();
+      if (target.length === 0) {
+        console.error(
+          "E8 environment verification FAILED: --target requires a non-empty value (preview or production).",
+        );
+        process.exit(1);
+      }
+    } else if (arg === "--target") {
+      targetSpecified = true;
+      const nextArg = argv[i + 1];
+      if (
+        typeof nextArg !== "string" ||
+        nextArg.trim().length === 0 ||
+        nextArg.startsWith("-")
+      ) {
+        console.error(
+          "E8 environment verification FAILED: --target requires a value (preview or production).",
+        );
+        process.exit(1);
+      }
+      target = nextArg.trim();
       i += 1;
     } else {
       console.error(`Unknown argument: ${arg}`);
       process.exit(1);
     }
+  }
+
+  if (targetSpecified && !fromEnv) {
+    console.error(
+      "E8 environment verification FAILED: --target is only valid together with --from-env.",
+    );
+    process.exit(1);
   }
 
   return { fromEnv, target };
@@ -318,13 +345,49 @@ function runOfflineVerificationMatrix() {
     );
   }
   assertReleaseFails(
-    "COFFEE_PLEASE_MENU_PREVIEW=1 in VERCEL_ENV=preview",
+    "COFFEE_PLEASE_MENU_PREVIEW=1 in VERCEL_ENV=preview (guest)",
     {
       target: "preview",
       guestEnv: { ...preview.guestEnv, COFFEE_PLEASE_MENU_PREVIEW: "1" },
       adminEnv: preview.adminEnv,
     },
     "MENU_PREVIEW_FORBIDDEN_IN_DEPLOYED_TIER",
+  );
+  assertReleaseFails(
+    "COFFEE_PLEASE_MENU_PREVIEW=1 in VERCEL_ENV=preview (admin)",
+    {
+      target: "preview",
+      guestEnv: preview.guestEnv,
+      adminEnv: { ...preview.adminEnv, COFFEE_PLEASE_MENU_PREVIEW: "1" },
+    },
+    "MENU_PREVIEW_FORBIDDEN_IN_DEPLOYED_TIER",
+  );
+  assertThrowsClosed("COFFEE_PLEASE_MENU_PREVIEW=1 in readGuestServerConfig", () =>
+    readGuestServerConfig({ ...preview.guestEnv, COFFEE_PLEASE_MENU_PREVIEW: "1" }),
+  );
+  assertThrowsClosed("COFFEE_PLEASE_MENU_PREVIEW=1 in readAdminServerConfig", () =>
+    readAdminServerConfig({ ...preview.adminEnv, COFFEE_PLEASE_MENU_PREVIEW: "1" }),
+  );
+  assertThrowsClosed("COFFEE_PLEASE_MENU_PREVIEW=1 in readPublicBrowserConfig", () =>
+    readPublicBrowserConfig({ ...preview.guestEnv, COFFEE_PLEASE_MENU_PREVIEW: "1" }),
+  );
+  assertThrowsClosed("database URL query user override", () =>
+    readGuestServerConfig({
+      ...preview.guestEnv,
+      GUEST_DATABASE_URL: `${preview.guestEnv.GUEST_DATABASE_URL}?user=postgres.devproj111`,
+    }),
+  );
+  assertThrowsClosed("database URL query host override", () =>
+    readAdminServerConfig({
+      ...preview.adminEnv,
+      ADMIN_DATABASE_URL: `postgresql://coffee_admin_app:${canaries.previewAdminDbPw}@db.devproj111.supabase.co:5432/postgres?host=db.prodproj999.supabase.co`,
+    }),
+  );
+  assertThrowsClosed("unscoped Supabase pooler username without project ref", () =>
+    readGuestServerConfig({
+      ...preview.guestEnv,
+      GUEST_DATABASE_URL: `postgresql://coffee_guest_app:${canaries.previewGuestDbPw}@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
+    }),
   );
 
   // 4. Shared guest and admin hostname must fail closed

@@ -533,4 +533,197 @@ describe("E8 S1 environment-tier, role, origin, and secret-isolation guards", ()
     expect(combinedCliOutput).not.toContain(canaryDbPw);
     expect(combinedCliOutput).not.toContain(canarySecretKey);
   });
+
+  it("rejects COFFEE_PLEASE_MENU_PREVIEW=1 across server config readers, boundary status, and admin release env in preview/production", () => {
+    const preview = makePreviewPair();
+    const production = makeProductionPair();
+
+    for (const pair of [preview, production]) {
+      const guestWithMenuPreview: EnvRecord = {
+        ...pair.guestEnv,
+        COFFEE_PLEASE_MENU_PREVIEW: "1",
+      };
+      const adminWithMenuPreview: EnvRecord = {
+        ...pair.adminEnv,
+        COFFEE_PLEASE_MENU_PREVIEW: "1",
+      };
+
+      expect(() => readGuestServerConfig(guestWithMenuPreview)).toThrow(
+        /COFFEE_PLEASE_MENU_PREVIEW/,
+      );
+      expect(() => readAdminServerConfig(adminWithMenuPreview)).toThrow(
+        /COFFEE_PLEASE_MENU_PREVIEW/,
+      );
+      expect(() => readPublicBrowserConfig(guestWithMenuPreview)).toThrow(
+        /COFFEE_PLEASE_MENU_PREVIEW/,
+      );
+      expect(getBoundaryStatus("guest", guestWithMenuPreview).configured).toBe(false);
+      expect(getBoundaryStatus("admin", adminWithMenuPreview).configured).toBe(false);
+    }
+
+    const validateReleaseEnvironment = (
+      serverExports as Record<string, unknown>
+    )["validateReleaseEnvironment"] as (input: {
+      target: "preview" | "production";
+      guestEnv: EnvRecord;
+      adminEnv: EnvRecord;
+    }) => { ok: boolean };
+
+    expect(
+      validateReleaseEnvironment({
+        target: "preview",
+        guestEnv: preview.guestEnv,
+        adminEnv: { ...preview.adminEnv, COFFEE_PLEASE_MENU_PREVIEW: "1" },
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("rejects pg connection-string query-parameter overrides and unscoped Supabase pooler usernames without leaking secrets", () => {
+    const preview = makePreviewPair();
+    const production = makeProductionPair();
+    const canaryPw = "canary_query_override_secret_pw_4455";
+
+    const validateReleaseEnvironment = (
+      serverExports as Record<string, unknown>
+    )["validateReleaseEnvironment"] as (input: {
+      target: "preview" | "production";
+      guestEnv: EnvRecord;
+      adminEnv: EnvRecord;
+    }) => { ok: boolean; issues?: unknown };
+
+    const validateEnvironmentIsolation = (
+      serverExports as Record<string, unknown>
+    )["validateEnvironmentIsolation"] as (input: {
+      preview: { guestEnv: EnvRecord; adminEnv: EnvRecord };
+      production: { guestEnv: EnvRecord; adminEnv: EnvRecord };
+    }) => { ok: boolean };
+
+    const dangerousGuestCases: ReadonlyArray<{ label: string; url: string }> = [
+      {
+        label: "query user privileged override",
+        url: `postgresql://coffee_guest_app.devref111:${canaryPw}@aws-0-us-east-1.pooler.supabase.com:6543/postgres?user=postgres.devref111`,
+      },
+      {
+        label: "query user cross-app override",
+        url: `postgresql://coffee_guest_app.devref111:${canaryPw}@aws-0-us-east-1.pooler.supabase.com:6543/postgres?user=coffee_admin_app.devref111`,
+      },
+      {
+        label: "query host loopback override",
+        url: `postgresql://coffee_guest_app:${canaryPw}@db.devref111.supabase.co:5432/postgres?host=127.0.0.1`,
+      },
+      {
+        label: "query host cross-project override",
+        url: `postgresql://coffee_guest_app:${canaryPw}@db.devref111.supabase.co:5432/postgres?host=db.prodref999.supabase.co`,
+      },
+      {
+        label: "query port override",
+        url: `postgresql://coffee_guest_app:${canaryPw}@db.devref111.supabase.co:5432/postgres?port=6543`,
+      },
+      {
+        label: "query libpq options override",
+        url: `postgresql://coffee_guest_app:${canaryPw}@db.devref111.supabase.co:5432/postgres?options=-c%20role%3Dpostgres`,
+      },
+      {
+        label: "unscoped Supabase shared pooler username without project ref",
+        url: `postgresql://coffee_guest_app:${canaryPw}@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
+      },
+    ];
+
+    for (const { label, url } of dangerousGuestCases) {
+      const envCase: EnvRecord = {
+        ...preview.guestEnv,
+        GUEST_DATABASE_URL: url,
+      };
+      let caught: unknown;
+      try {
+        readGuestServerConfig(envCase);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, `Expected throw for ${label}`).toBeInstanceOf(Error);
+      expect(`${(caught as Error).message}\n${inspect(caught)}`).not.toContain(canaryPw);
+
+      const boundary = getBoundaryStatus("guest", envCase);
+      expect(boundary.configured, `Expected unconfigured boundary for ${label}`).toBe(false);
+      expect(JSON.stringify(boundary)).not.toContain(canaryPw);
+
+      const release = validateReleaseEnvironment({
+        target: "preview",
+        guestEnv: envCase,
+        adminEnv: preview.adminEnv,
+      });
+      expect(release.ok, `Expected release validation failure for ${label}`).toBe(false);
+      expect(JSON.stringify(release)).not.toContain(canaryPw);
+    }
+
+    expect(() =>
+      readGuestServerConfig({
+        GUEST_APP_ORIGIN: "http://localhost:3000",
+        GUEST_DATABASE_URL: `postgresql://127.0.0.1:5432/postgres?user=postgres&password=${canaryPw}`,
+        GUEST_ORDER_TOKEN_SECRET: "local-dev-order-token-secret-1234",
+      }),
+    ).toThrow(/GUEST_DATABASE_URL/);
+
+    expect(
+      readGuestServerConfig({
+        ...preview.guestEnv,
+        GUEST_DATABASE_URL:
+          "postgresql://coffee_guest_app.devref111:pw@aws-0-us-east-1.pooler.supabase.com:6543/postgres?sslmode=require&pgbouncer=true",
+      }).appOrigin,
+    ).toBe("https://preview-carta.coffeeplease.test");
+
+    expect(
+      validateEnvironmentIsolation({
+        preview: {
+          guestEnv: {
+            ...preview.guestEnv,
+            GUEST_DATABASE_URL:
+              "postgresql://coffee_guest_app:pw@db.devref111.supabase.co:5432/postgres?host=db.prodref999.supabase.co",
+          },
+          adminEnv: preview.adminEnv,
+        },
+        production,
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("rejects --target passed without --from-env and ADMIN_COFFEE_PLEASE_MENU_PREVIEW=1 in scripts/verify-e8-env.mjs", () => {
+    const repoRoot = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../../..",
+    );
+    const scriptPath = path.join(repoRoot, "scripts", "verify-e8-env.mjs");
+
+    for (const args of [
+      ["--target=production"],
+      ["--target=preview"],
+      ["--target=bogus"],
+      ["--target="],
+    ]) {
+      const res = spawnSync(process.execPath, [scriptPath, ...args], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: { PATH: process.env["PATH"] },
+      });
+      expect(res.status, `Expected exit 1 for ${args.join(" ")}`).toBe(1);
+    }
+
+    const preview = makePreviewPair();
+    const adminPreviewFlag = spawnSync(
+      process.execPath,
+      [scriptPath, "--from-env", "--target=preview"],
+      {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: {
+          PATH: process.env["PATH"],
+          ...preview.guestEnv,
+          ...preview.adminEnv,
+          GUEST_COFFEE_PLEASE_MENU_PREVIEW: "0",
+          ADMIN_COFFEE_PLEASE_MENU_PREVIEW: "1",
+        },
+      },
+    );
+    expect(adminPreviewFlag.status).toBe(1);
+  });
 });

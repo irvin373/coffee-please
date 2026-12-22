@@ -119,4 +119,75 @@ describe("E8 S1 guest fail-closed preview and environment guards", () => {
       supabasePublishableKey: "sb_publishable_dev_valid",
     });
   });
+
+  it("fails closed with 503 and withholds realtime config when COFFEE_PLEASE_MENU_PREVIEW=1 is set in preview or production even with valid keys", async () => {
+    const origin = "https://preview-carta.coffeeplease.test";
+    for (const deployedTier of ["preview", "production"] as const) {
+      vi.unstubAllEnvs();
+      vi.stubEnv("VERCEL_ENV", deployedTier);
+      vi.stubEnv("COFFEE_PLEASE_DATA_ENV", deployedTier === "preview" ? "development" : "production");
+      vi.stubEnv("COFFEE_PLEASE_MENU_PREVIEW", "1");
+      vi.stubEnv("GUEST_APP_ORIGIN", origin);
+      vi.stubEnv(
+        "GUEST_DATABASE_URL",
+        "postgresql://coffee_guest_app.devref111:pw@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
+      );
+      vi.stubEnv("GUEST_ORDER_TOKEN_SECRET", "deployed-guest-order-token-secret-1111");
+      vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://devref111.supabase.co");
+      vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_dev_valid");
+      vi.stubEnv("REALTIME_SIGNING_PRIVATE_KEY_JWK", validRealtimeJwk);
+
+      expect(await loadGuestMenu()).toEqual({ status: "unavailable" });
+      expect(readGuestRealtimePublicConfig()).toBeUndefined();
+
+      const response = await prepare(
+        new NextRequest(`${origin}/api/guest/checkout/${attemptId}/prepare`, {
+          method: "POST",
+          headers: { origin, "content-type": "application/json" },
+          body: "{}",
+        }),
+        attemptContext,
+      );
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        ok: false,
+        code: "TEMPORARILY_UNAVAILABLE",
+      });
+    }
+  });
+
+  it("fails closed with 503 and no secret leakage when GUEST_DATABASE_URL contains query overrides or unscoped pooler username", async () => {
+    const origin = "https://preview-carta.coffeeplease.test";
+    const canaryPw = "canary_guest_query_override_pw_8821";
+    const invalidDbUrls = [
+      `postgresql://coffee_guest_app.devref111:${canaryPw}@aws-0-us-east-1.pooler.supabase.com:6543/postgres?user=postgres.devref111`,
+      `postgresql://coffee_guest_app:${canaryPw}@db.devref111.supabase.co:5432/postgres?host=127.0.0.1`,
+      `postgresql://coffee_guest_app:${canaryPw}@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
+    ];
+
+    for (const dbUrl of invalidDbUrls) {
+      vi.unstubAllEnvs();
+      vi.stubEnv("VERCEL_ENV", "preview");
+      vi.stubEnv("COFFEE_PLEASE_DATA_ENV", "development");
+      vi.stubEnv("GUEST_APP_ORIGIN", origin);
+      vi.stubEnv("GUEST_DATABASE_URL", dbUrl);
+      vi.stubEnv("GUEST_ORDER_TOKEN_SECRET", "preview-guest-order-token-secret-1111");
+      vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://devref111.supabase.co");
+      vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_dev_valid");
+
+      expect(await loadGuestMenu()).toEqual({ status: "unavailable" });
+      const response = await prepare(
+        new NextRequest(`${origin}/api/guest/checkout/${attemptId}/prepare`, {
+          method: "POST",
+          headers: { origin, "content-type": "application/json" },
+          body: "{}",
+        }),
+        attemptContext,
+      );
+      expect(response.status).toBe(503);
+      const text = await response.text();
+      expect(text).toBe('{"ok":false,"code":"TEMPORARILY_UNAVAILABLE"}');
+      expect(text).not.toContain(canaryPw);
+    }
+  });
 });
