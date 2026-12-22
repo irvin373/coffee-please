@@ -1,6 +1,23 @@
 -- Epic E6: Live pickup private Broadcast authorization, signals, and role hardening
 -- Compatible with both disposable PostgreSQL/PGlite and Supabase Realtime tenant schema.
 
+-- PostgreSQL 17 requires the new owner to have CREATE on the containing schema.
+-- Keep only pre-existing CREATE privileges after this migration.
+DO $$
+DECLARE
+  needs_create boolean := NOT pg_catalog.has_schema_privilege('coffee_owner', 'public', 'CREATE')
+    AND NOT (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user);
+BEGIN
+  IF needs_create THEN
+    GRANT CREATE ON SCHEMA public TO coffee_owner;
+    IF NOT pg_catalog.has_schema_privilege('coffee_owner', 'public', 'CREATE') THEN
+      RAISE EXCEPTION 'Migration role cannot grant CREATE on public to coffee_owner';
+    END IF;
+  END IF;
+  PERFORM pg_catalog.set_config('coffee_migration.granted_owner_create', needs_create::text, false);
+END
+$$;
+
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'coffee_realtime') THEN
@@ -76,25 +93,60 @@ BEGIN
 END
 $$;
 
--- Enable RLS on realtime.messages without FORCE so Supabase Realtime's owner role
--- can still run probe inserts inside realtime.authorize before switching to coffee_realtime.
-ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
+-- Hosted Supabase delegates policy DDL, not table ownership. Managed tables
+-- already have RLS enabled, and managed function ACLs may not be changeable.
+DO $$
+BEGIN
+  IF (SELECT pg_catalog.pg_has_role(current_user, relowner, 'USAGE')
+      FROM pg_catalog.pg_class WHERE oid = 'realtime.messages'::regclass) THEN
+    -- Do not FORCE RLS: the Realtime owner inserts authorization probe rows.
+    ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE realtime.messages
+      FROM PUBLIC, anon, authenticated, coffee_realtime, coffee_guest_app, coffee_admin_app;
+    REVOKE SELECT ON TABLE realtime.messages
+      FROM PUBLIC, anon, authenticated, coffee_guest_app, coffee_admin_app;
+    GRANT EXECUTE ON FUNCTION realtime.topic() TO coffee_realtime, coffee_owner;
+    REVOKE EXECUTE ON FUNCTION realtime.send(jsonb, text, text, boolean)
+      FROM PUBLIC, anon, authenticated, coffee_realtime, coffee_guest_app, coffee_admin_app;
+    GRANT EXECUTE ON FUNCTION realtime.send(jsonb, text, text, boolean) TO coffee_owner;
+  END IF;
 
--- Deny all direct browser/app publishing and mutation on realtime.messages.
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE realtime.messages
-  FROM PUBLIC, anon, authenticated, coffee_realtime, coffee_guest_app, coffee_admin_app;
-REVOKE SELECT ON TABLE realtime.messages
-  FROM PUBLIC, anon, authenticated, coffee_guest_app, coffee_admin_app;
+  IF NOT (SELECT relrowsecurity AND NOT relforcerowsecurity
+          FROM pg_catalog.pg_class WHERE oid = 'realtime.messages'::regclass)
+     OR (SELECT prosecdef FROM pg_catalog.pg_proc
+         WHERE oid = 'realtime.send(jsonb,text,text,boolean)'::regprocedure) THEN
+    RAISE EXCEPTION 'Realtime requires active non-forced RLS and a SECURITY INVOKER send function';
+  END IF;
+END
+$$;
 
--- Grant narrow schema/table/function privileges for scoped receive and owner-only trigger sends.
+-- Grant narrow schema and table privileges for scoped receive and trigger sends.
 GRANT USAGE ON SCHEMA public TO coffee_realtime;
 GRANT USAGE ON SCHEMA realtime TO coffee_realtime, coffee_owner;
 GRANT SELECT ON TABLE realtime.messages TO coffee_realtime;
 GRANT INSERT, SELECT ON TABLE realtime.messages TO coffee_owner;
-GRANT EXECUTE ON FUNCTION realtime.topic() TO coffee_realtime, coffee_owner;
-REVOKE EXECUTE ON FUNCTION realtime.send(jsonb, text, text, boolean)
-  FROM PUBLIC, anon, authenticated, coffee_realtime, coffee_guest_app, coffee_admin_app;
-GRANT EXECUTE ON FUNCTION realtime.send(jsonb, text, text, boolean) TO coffee_owner;
+
+DO $$
+BEGIN
+  IF NOT pg_catalog.has_schema_privilege('coffee_owner', 'realtime', 'USAGE')
+     OR NOT pg_catalog.has_schema_privilege('coffee_realtime', 'realtime', 'USAGE')
+     OR NOT pg_catalog.has_table_privilege('coffee_owner', 'realtime.messages', 'INSERT')
+     OR NOT pg_catalog.has_table_privilege('coffee_owner', 'realtime.messages', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege('coffee_realtime', 'realtime.messages', 'SELECT')
+     OR NOT pg_catalog.has_function_privilege('coffee_owner', 'realtime.send(jsonb,text,text,boolean)', 'EXECUTE')
+     OR NOT pg_catalog.has_function_privilege('coffee_realtime', 'realtime.topic()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'Required Realtime send or receive privileges were not granted';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles
+    WHERE rolname IN ('anon', 'authenticated', 'coffee_realtime', 'coffee_guest_app', 'coffee_admin_app')
+      AND (rolbypassrls OR rolsuper
+           OR pg_catalog.has_table_privilege(oid, 'realtime.messages', 'TRUNCATE'))
+  ) THEN
+    RAISE EXCEPTION 'A Realtime client role has privileges that bypass row-level security';
+  END IF;
+END
+$$;
 
 -- Verify a canonical lowercase UUID order topic refers to an unrevoked, unexpired order.
 CREATE OR REPLACE FUNCTION public.is_active_realtime_order_topic(p_topic text)
@@ -225,6 +277,17 @@ GRANT EXECUTE ON FUNCTION public.can_receive_realtime_topic(text) TO coffee_real
 GRANT EXECUTE ON FUNCTION public.emit_private_change_signal(text) TO coffee_owner;
 
 -- RLS policies on realtime.messages:
+-- Enforce the browser/app boundary even when hosted default ACLs cannot be
+-- revoked. Restrictive policies deny direct access despite permissive policies.
+CREATE POLICY realtime_messages_no_direct_client_access
+  ON realtime.messages AS RESTRICTIVE
+  FOR ALL TO anon, authenticated, coffee_guest_app, coffee_admin_app
+  USING (false) WITH CHECK (false);
+
+CREATE POLICY realtime_messages_receive_only_insert
+  ON realtime.messages AS RESTRICTIVE
+  FOR INSERT TO coffee_realtime WITH CHECK (false);
+
 -- Note: SELECT omits `private IS TRUE` so Supabase realtime.authorize probe rows
 -- (inserted with default `private = false`) pass for authorized receive-only tokens.
 DROP POLICY IF EXISTS realtime_messages_coffee_owner_insert ON realtime.messages;
@@ -336,3 +399,13 @@ CREATE TRIGGER trg_order_items_notify_realtime
   FOR EACH ROW
   WHEN (OLD.status IS DISTINCT FROM NEW.status)
   EXECUTE FUNCTION public.notify_order_item_status_change();
+
+-- Remove only the schema privilege this migration granted.
+DO $$
+BEGIN
+  IF pg_catalog.current_setting('coffee_migration.granted_owner_create', true) = 'true' THEN
+    REVOKE CREATE ON SCHEMA public FROM coffee_owner;
+  END IF;
+  RESET coffee_migration.granted_owner_create;
+END
+$$;
