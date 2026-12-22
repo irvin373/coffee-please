@@ -32,4 +32,6 @@ Use additive schema changes before either app relies on them. If a release fails
 
 For E7, follow the [order retention runbook](order-retention.md) for scheduler installation, overdue alerts, and the restore-before-access procedure.
 
+For E8, set `COFFEE_PLEASE_DATA_ENV` to `development` on Preview and `production` on Production so deployed tiers fail closed on mismatch, and run the offline verification suite documented in the [release readiness runbook](release-readiness.md) (`pnpm verify:e8:env`, `pnpm verify:e8:rollback-restore`, `pnpm verify:e8:readiness`) before requesting hosted provisioning or release authorization.
+
 Reference: [Vercel deployment environments](https://vercel.com/docs/deployments/environments).
