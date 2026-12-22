@@ -92,6 +92,8 @@ GRANT USAGE ON SCHEMA realtime TO coffee_realtime, coffee_owner;
 GRANT SELECT ON TABLE realtime.messages TO coffee_realtime;
 GRANT INSERT, SELECT ON TABLE realtime.messages TO coffee_owner;
 GRANT EXECUTE ON FUNCTION realtime.topic() TO coffee_realtime, coffee_owner;
+REVOKE EXECUTE ON FUNCTION realtime.send(jsonb, text, text, boolean)
+  FROM PUBLIC, anon, authenticated, coffee_realtime, coffee_guest_app, coffee_admin_app;
 GRANT EXECUTE ON FUNCTION realtime.send(jsonb, text, text, boolean) TO coffee_owner;
 
 -- Verify a canonical lowercase UUID order topic refers to an unrevoked, unexpired order.
@@ -154,6 +156,10 @@ BEGIN
       RETURN false;
   END;
 
+  IF pg_catalog.jsonb_typeof(v_claims) IS DISTINCT FROM 'object' THEN
+    RETURN false;
+  END IF;
+
   IF COALESCE(v_claims ->> 'role', '') <> 'coffee_realtime' THEN
     RETURN false;
   END IF;
@@ -166,14 +172,19 @@ BEGIN
     RETURN false;
   END IF;
 
-  IF pg_catalog.jsonb_typeof(v_claims -> 'exp') <> 'number' THEN
+  IF pg_catalog.jsonb_typeof(v_claims -> 'exp') IS DISTINCT FROM 'number' THEN
     RETURN false;
   END IF;
 
-  v_claim_exp := (v_claims ->> 'exp')::numeric;
-  IF pg_catalog.to_timestamp(v_claim_exp) <= public.effective_now() THEN
-    RETURN false;
-  END IF;
+  BEGIN
+    v_claim_exp := (v_claims ->> 'exp')::numeric;
+    IF v_claim_exp IS NULL OR pg_catalog.to_timestamp(v_claim_exp) <= public.effective_now() THEN
+      RETURN false;
+    END IF;
+  EXCEPTION
+    WHEN OTHERS THEN
+      RETURN false;
+  END;
 
   IF p_topic = 'coffee:menu' OR p_topic = 'coffee:host' THEN
     RETURN true;

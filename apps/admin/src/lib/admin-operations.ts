@@ -166,8 +166,12 @@ export async function serveAdminRealtime(request: NextRequest) {
 
   try {
     const config = readAdminServerConfig(process.env);
-    readAdminOrigin(config.appOrigin);
-    if (request.headers.get("sec-fetch-site") === "cross-site") {
+    const origin = readAdminOrigin(config.appOrigin).origin;
+    const requestOrigin = request.headers.get("origin");
+    if (
+      request.headers.get("sec-fetch-site") === "cross-site" ||
+      (requestOrigin !== null && requestOrigin !== origin)
+    ) {
       return fail("ORIGIN_DENIED", 403);
     }
     const host = await readAdminHost(request, authResponse);

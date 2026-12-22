@@ -162,6 +162,20 @@ it("issues scoped host realtime credentials with no-store and auth cookie forwar
   expect(denied.headers.get("cache-control")).toBe("private, no-store");
   expect(await denied.json()).toEqual({ ok: false, code: "HOST_UNAUTHORIZED" });
 
+  const crossSite = await GET_REALTIME(new NextRequest(`${origin}/api/admin/realtime`, {
+    headers: { "sec-fetch-site": "cross-site" },
+  }));
+  expect(crossSite.status).toBe(403);
+  expect(crossSite.headers.get("cache-control")).toBe("private, no-store");
+  expect(await crossSite.json()).toEqual({ ok: false, code: "ORIGIN_DENIED" });
+
+  const wrongOrigin = await GET_REALTIME(new NextRequest(`${origin}/api/admin/realtime`, {
+    headers: { origin: "https://guest.example.test" },
+  }));
+  expect(wrongOrigin.status).toBe(403);
+  expect(wrongOrigin.headers.get("cache-control")).toBe("private, no-store");
+  expect(await wrongOrigin.json()).toEqual({ ok: false, code: "ORIGIN_DENIED" });
+
   mock.signingConfig.mockReturnValueOnce(null);
   const unconfigured = await GET_REALTIME(realtimeRequest());
   expect(unconfigured.status).toBe(503);
