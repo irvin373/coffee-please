@@ -7,7 +7,11 @@ import {
   getBoundaryStatus,
   getGuestOrder,
   getPublicMenuAvailability,
+  issueGuestOrderRealtimeCredential,
+  issueMenuRealtimeCredential,
   readGuestServerConfig,
+  readPublicBrowserConfig,
+  readRealtimeSigningConfig,
   submitGuestOrder,
   type GuestServerConfig,
   type GuestSubmitOrderInput,
@@ -233,6 +237,82 @@ export async function trackGuestOrder(request: NextRequest, orderId: string) {
     const config = readConfig();
     const result = await getGuestOrder(getDatabase(config), config, { orderId, orderToken });
     return result.ok ? json({ ok: true, order: result.order }) : inaccessibleOrder();
+  } catch {
+    return unavailable();
+  }
+}
+
+export async function readGuestMenuSnapshot() {
+  try {
+    const config = readConfig();
+    const availability = await getPublicMenuAvailability(getDatabase(config), "coffee_guest_app");
+    return json({ ok: true, ...availability });
+  } catch {
+    return unavailable();
+  }
+}
+
+export function readGuestRealtimePublicConfig() {
+  try {
+    const publicConfig = readPublicBrowserConfig(process.env);
+    const signingConfig = readRealtimeSigningConfig(process.env);
+    if (!publicConfig.supabaseUrl || !publicConfig.supabasePublishableKey || !signingConfig) {
+      return undefined;
+    }
+    return {
+      supabaseUrl: publicConfig.supabaseUrl,
+      supabasePublishableKey: publicConfig.supabasePublishableKey,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function isSameOriginRead(request: NextRequest, appOrigin: string): boolean {
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (fetchSite === "cross-site") {
+    return false;
+  }
+  const origin = request.headers.get("origin");
+  return origin === null || origin === appOrigin;
+}
+
+export async function issueGuestMenuRealtime(request: NextRequest) {
+  try {
+    const config = readConfig();
+    if (!isSameOriginRead(request, config.appOrigin)) {
+      return fail("ORIGIN_DENIED", 403);
+    }
+    const signingConfig = readRealtimeSigningConfig(process.env);
+    if (!signingConfig) {
+      return unavailable();
+    }
+    return json(issueMenuRealtimeCredential(signingConfig));
+  } catch {
+    return unavailable();
+  }
+}
+
+export async function issueGuestOrderRealtime(request: NextRequest, orderId: string) {
+  try {
+    const config = readConfig();
+    if (!isSameOriginRead(request, config.appOrigin)) {
+      return fail("ORIGIN_DENIED", 403);
+    }
+    if (!UUID_PATTERN.test(orderId)) return inaccessibleOrder();
+    const orderToken = request.cookies.get(orderCookieName(orderId))?.value;
+    if (!orderToken) return inaccessibleOrder();
+    const signingConfig = readRealtimeSigningConfig(process.env);
+    if (!signingConfig) {
+      return unavailable();
+    }
+    const result = await issueGuestOrderRealtimeCredential(
+      getDatabase(config),
+      config,
+      signingConfig,
+      { orderId, orderToken },
+    );
+    return result.ok ? json(result) : inaccessibleOrder();
   } catch {
     return unavailable();
   }

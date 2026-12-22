@@ -250,7 +250,7 @@ describe("E6 realtime broadcast policies, signals, and scoped ES256 credentials"
       (await disposableDb!.ownerQuery<RealtimeMessageRow>(
         `SELECT topic, event, private, extension, payload
          FROM realtime.messages
-         ORDER BY inserted_at ASC, topic ASC`,
+         ORDER BY topic ASC`,
       )).rows;
 
     // Opening service emits coffee:menu and coffee:host

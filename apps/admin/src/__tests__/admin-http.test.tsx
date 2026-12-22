@@ -2,10 +2,13 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "../app/api/admin/operations/route";
+import { GET as GET_REALTIME } from "../app/api/admin/realtime/route";
 
 const mock = vi.hoisted(() => ({
   identity: vi.fn(),
   config: vi.fn(),
+  signingConfig: vi.fn(),
+  issueHostCred: vi.fn(),
   pool: vi.fn(),
   menu: vi.fn(),
   queue: vi.fn(),
@@ -17,6 +20,8 @@ vi.mock("../lib/admin-auth", () => ({ readAdminHost: mock.identity }));
 vi.mock("@coffee-please/server", () => ({
   UUID_PATTERN: /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i,
   readAdminServerConfig: mock.config,
+  readRealtimeSigningConfig: mock.signingConfig,
+  issueHostRealtimeCredential: mock.issueHostCred,
   createPgPoolDatabase: mock.pool,
   getPublicMenuAvailability: mock.menu,
   listHostOrders: mock.queue,
@@ -145,4 +150,30 @@ it("rejects malformed availability instead of coercing it into a write", async (
     expect(await response.json()).toEqual({ ok: false, code: "INVALID_REQUEST" });
   }
   expect(mock.drink).not.toHaveBeenCalled();
+});
+
+it("issues scoped host realtime credentials with no-store and auth cookie forwarding", async () => {
+  const signingKey = { privateKey: "synthetic" };
+  const realtimeRequest = () => new NextRequest(`${origin}/api/admin/realtime`);
+
+  mock.identity.mockResolvedValueOnce({ status: "unauthorized" });
+  const denied = await GET_REALTIME(realtimeRequest());
+  expect(denied.status).toBe(401);
+  expect(denied.headers.get("cache-control")).toBe("private, no-store");
+  expect(await denied.json()).toEqual({ ok: false, code: "HOST_UNAUTHORIZED" });
+
+  mock.signingConfig.mockReturnValueOnce(null);
+  const unconfigured = await GET_REALTIME(realtimeRequest());
+  expect(unconfigured.status).toBe(503);
+  expect(await unconfigured.json()).toEqual({ ok: false, code: "TEMPORARILY_UNAVAILABLE" });
+
+  const cred = { ok: true, token: "host-jwt", topic: "coffee:host", expiresAt: "2031-05-01T10:05:00.000Z" };
+  mock.signingConfig.mockReturnValueOnce(signingKey);
+  mock.issueHostCred.mockResolvedValueOnce(cred);
+  const ok = await GET_REALTIME(realtimeRequest());
+  expect(ok.status).toBe(200);
+  expect(ok.headers.get("cache-control")).toBe("private, no-store");
+  expect(ok.cookies.get("test-session")?.value).toBe("updated");
+  expect(await ok.json()).toEqual(cred);
+  expect(mock.issueHostCred).toHaveBeenCalledExactlyOnceWith(db, config, signingKey, session);
 });

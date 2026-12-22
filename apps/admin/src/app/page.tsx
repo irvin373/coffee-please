@@ -1,8 +1,28 @@
 import { APP_TIMEZONE, DRINK_KEYS } from "@coffee-please/domain";
-import { getBoundaryStatus, readPublicBrowserConfig } from "@coffee-please/server";
+import {
+  getBoundaryStatus,
+  readPublicBrowserConfig,
+  readRealtimeSigningConfig,
+} from "@coffee-please/server";
 import { AdminShell } from "../components/admin-shell";
 
 export const dynamic = "force-dynamic";
+
+function readAdminRealtimePublicConfig() {
+  try {
+    const auth = readPublicBrowserConfig(process.env);
+    const signing = readRealtimeSigningConfig(process.env);
+    if (!auth.supabaseUrl || !auth.supabasePublishableKey || !signing) {
+      return undefined;
+    }
+    return {
+      supabaseUrl: auth.supabaseUrl,
+      supabasePublishableKey: auth.supabasePublishableKey,
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 export default async function AdminHomePage({
   searchParams,
@@ -12,14 +32,16 @@ export default async function AdminHomePage({
   const boundary = getBoundaryStatus("admin", process.env);
   const auth = readPublicBrowserConfig(process.env);
   const { auth: authResult } = await searchParams;
+  const serverConfigured = Boolean(boundary.configured && auth.supabaseUrl && auth.supabasePublishableKey);
 
   return (
     <AdminShell
       serviceStatus="closed"
       drinkCount={DRINK_KEYS.length}
       timezone={APP_TIMEZONE}
-      serverConfigured={Boolean(boundary.configured && auth.supabaseUrl && auth.supabasePublishableKey)}
+      serverConfigured={serverConfigured}
       authDenied={authResult === "denied"}
+      realtimeConfig={serverConfigured ? readAdminRealtimePublicConfig() : undefined}
     />
   );
 }

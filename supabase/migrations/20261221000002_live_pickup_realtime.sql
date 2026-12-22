@@ -87,6 +87,7 @@ REVOKE SELECT ON TABLE realtime.messages
   FROM PUBLIC, anon, authenticated, coffee_guest_app, coffee_admin_app;
 
 -- Grant narrow schema/table/function privileges for scoped receive and owner-only trigger sends.
+GRANT USAGE ON SCHEMA public TO coffee_realtime;
 GRANT USAGE ON SCHEMA realtime TO coffee_realtime, coffee_owner;
 GRANT SELECT ON TABLE realtime.messages TO coffee_realtime;
 GRANT INSERT, SELECT ON TABLE realtime.messages TO coffee_owner;
