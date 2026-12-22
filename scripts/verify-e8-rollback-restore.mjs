@@ -27,6 +27,7 @@ const docker = (args, input, timeout = 45_000) =>
   execFileSync("docker", ["--host", "unix:///var/run/docker.sock", ...args], {
     input,
     encoding: "utf8",
+    stdio: ["pipe", "pipe", "pipe"],
     timeout,
   }).trim();
 
@@ -668,8 +669,17 @@ try {
     initialCronRun: false,
   };
 
+  const preE7Migrations = migrations.filter(
+    (entry) => entry.name !== "20261221000003_privacy_reporting.sql",
+  );
+  const e7RetentionMigration = migrations.find(
+    (entry) => entry.name === "20261221000003_privacy_reporting.sql",
+  );
+  assert.equal(preE7Migrations.length, 2, "Expected migrations 000001 and 000002 before E7");
+  assert.ok(e7RetentionMigration, "Expected 20261221000003_privacy_reporting.sql");
+
   adminSql("postgres", `CREATE DATABASE ${sourceDb};`);
-  for (const migration of migrations) {
+  for (const migration of preE7Migrations) {
     adminSql(sourceDb, migration.sql);
   }
   adminSql(
@@ -679,6 +689,13 @@ try {
      GRANT CONNECT ON DATABASE ${sourceDb} TO coffee_guest_app, coffee_admin_app;
      GRANT CONNECT ON DATABASE ${targetDb} TO coffee_guest_app, coffee_admin_app;`,
   );
+
+  const sourceHasE7BeforeDump =
+    adminSql(
+      sourceDb,
+      "SELECT to_regprocedure('public.cleanup_order_retention()') IS NOT NULL;",
+    ) === "t";
+  assert.equal(sourceHasE7BeforeDump, false);
 
   const freshOrderId = "00000000-0000-4000-8000-000000000201";
   const midFulfilledOrderId = "00000000-0000-4000-8000-000000000202";
@@ -769,30 +786,9 @@ try {
     ),
   );
 
-  const readTwoWindowReport = (database) => {
-    const olderWindow = hostTxJson(
-      database,
-      restoreHostEmail,
-      restoreHostSub,
-      `public.read_host_reporting(${sqlLiteral(dateWindows.olderFrom)}::date, ${sqlLiteral(dateWindows.olderThrough)}::date)`,
-    );
-    const recentWindow = hostTxJson(
-      database,
-      restoreHostEmail,
-      restoreHostSub,
-      `public.read_host_reporting(${sqlLiteral(dateWindows.recentFrom)}::date, ${sqlLiteral(dateWindows.recentThrough)}::date)`,
-    );
-    return summarizeHostReportingWindows([olderWindow, recentWindow]);
-  };
-
-  const preRestoreReport = readTwoWindowReport(sourceDb);
-  assert.equal(preRestoreReport.fulfilledOrders, 3);
-  assert.equal(preRestoreReport.servedDrinks, 4);
-  assert.equal(preRestoreReport.timedDrinks, 4);
-  assert.equal(preRestoreReport.averagePreparationSeconds, 70);
-
-  // Run pg_dump -Fc from coffee_backup_source and pg_restore into target postgres DB
-  // inside the disposable container, keeping intake closed throughout.
+  // Capture pg_dump -Fc from the pre-E7 source database FIRST so the archive
+  // genuinely predates E7 (000001 + 000002 only), then apply 000003 on sourceDb
+  // without running cleanup to record the authoritative pre-restore report baseline.
   const containerDumpPath = "/tmp/coffee_e8_backup_source.dump";
   const containerTocPath = "/tmp/coffee_e8_restore.toc";
   docker([
@@ -811,6 +807,41 @@ try {
     sourceDb,
   ]);
 
+  const readTwoWindowReport = (database) => {
+    const olderWindow = hostTxJson(
+      database,
+      restoreHostEmail,
+      restoreHostSub,
+      `public.read_host_reporting(${sqlLiteral(dateWindows.olderFrom)}::date, ${sqlLiteral(dateWindows.olderThrough)}::date)`,
+    );
+    const recentWindow = hostTxJson(
+      database,
+      restoreHostEmail,
+      restoreHostSub,
+      `public.read_host_reporting(${sqlLiteral(dateWindows.recentFrom)}::date, ${sqlLiteral(dateWindows.recentThrough)}::date)`,
+    );
+    return summarizeHostReportingWindows([
+      {
+        ...olderWindow,
+        from: dateWindows.olderFrom,
+        through: dateWindows.olderThrough,
+      },
+      {
+        ...recentWindow,
+        from: dateWindows.recentFrom,
+        through: dateWindows.recentThrough,
+      },
+    ]);
+  };
+
+  adminSql(sourceDb, e7RetentionMigration.sql);
+  const preRestoreReport = readTwoWindowReport(sourceDb);
+  assert.equal(preRestoreReport.fulfilledOrders, 3);
+  assert.equal(preRestoreReport.servedDrinks, 4);
+  assert.equal(preRestoreReport.timedDrinks, 4);
+  assert.equal(preRestoreReport.averagePreparationSeconds, 70);
+
+  // Restore the pre-E7 backup archive into clean target postgres DB with intake closed.
   const existingSchemas = new Set(
     adminSql(
       targetDb,
@@ -865,7 +896,63 @@ try {
       "SELECT accepting_orders FROM public.service WHERE singleton = true;",
     ) === "f";
 
-  intakeClosedPhases.restore = isTargetClosed();
+  // Verify the restored snapshot genuinely predates E7 and keeps intake closed,
+  // then apply E7 retention migration (000003) before running cleanup_order_retention().
+  const backupPredatesE7 =
+    adminSql(
+      targetDb,
+      "SELECT to_regprocedure('public.cleanup_order_retention()') IS NULL;",
+    ) === "t";
+  assert.equal(backupPredatesE7, true);
+
+  const closedRestoreCheckout = guestTxJson(
+    targetDb,
+    null,
+    null,
+    `public.guest_submit_order(
+       '00000000-0000-4000-8000-000000000299'::uuid,
+       ${sqlLiteral(digestHex("restore:closedCheck:sub"))},
+       ${sqlLiteral(digestHex("restore:closedCheck:token"))},
+       ${sqlLiteral(digestHex("restore:closedCheck:payload"))},
+       'BlockedDuringRestore',
+       ${sqlLiteral(
+         JSON.stringify([
+           {
+             id: "00000000-0000-4000-8000-000000000298",
+             recipe_key: "espresso",
+             sweetness: "none",
+             ice: "none",
+             extra_shot: false,
+           },
+         ]),
+       )}::jsonb
+     )`,
+  );
+  assert.equal(closedRestoreCheckout.ok, false);
+  assert.equal(closedRestoreCheckout.code, "SERVICE_CLOSED");
+
+  adminSql(targetDb, e7RetentionMigration.sql);
+  const retentionMigrationAppliedBeforeCleanup =
+    adminSql(
+      targetDb,
+      `SELECT (
+         to_regprocedure('public.cleanup_order_retention()') IS NOT NULL
+         AND to_regprocedure('public.read_host_reporting(date,date)') IS NOT NULL
+         AND NOT has_function_privilege('coffee_guest_app', 'public.cleanup_order_retention()', 'EXECUTE')
+         AND NOT has_function_privilege('coffee_admin_app', 'public.cleanup_order_retention()', 'EXECUTE')
+       );`,
+    ) === "t";
+  assert.equal(retentionMigrationAppliedBeforeCleanup, true);
+
+  for (const appRole of ["coffee_guest_app", "coffee_admin_app"]) {
+    assert.throws(
+      () => roleSql(targetDb, appRole, "SELECT public.cleanup_order_retention();"),
+      /permission denied for function cleanup_order_retention/i,
+    );
+  }
+
+  intakeClosedPhases.restore =
+    isTargetClosed() && closedRestoreCheckout.code === "SERVICE_CLOSED";
   restoreSteps.push("restore-snapshot-with-intake-closed");
 
   // Step 2: Before cleanup runs, prove >=24h guest token is ALREADY rejected by RLS
@@ -1048,6 +1135,8 @@ try {
   const restoreEvidence = {
     steps: restoreSteps,
     acceptingOrdersBeforeOpen,
+    backupPredatesE7,
+    retentionMigrationAppliedBeforeCleanup,
     intakeClosedPhases,
     preCleanup: {
       expiredGuestTokenRejected:
