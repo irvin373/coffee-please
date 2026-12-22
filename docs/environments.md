@@ -30,4 +30,6 @@ Before release, test that preview orders appear only in the development queue an
 
 Use additive schema changes before either app relies on them. If a release fails, close intake if needed, roll back the affected app to a compatible version, reconcile outstanding orders, then reopen. Never automatically restore or drop production data. Test a restore in isolation before relying on it.
 
+For E7, follow the [order retention runbook](order-retention.md) for scheduler installation, overdue alerts, and the restore-before-access procedure.
+
 Reference: [Vercel deployment environments](https://vercel.com/docs/deployments/environments).
