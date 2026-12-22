@@ -9,7 +9,8 @@ export type PostgresRuntimeRole =
   | "anon"
   | "authenticated"
   | "coffee_guest_app"
-  | "coffee_admin_app";
+  | "coffee_admin_app"
+  | "coffee_realtime";
 
 export interface SqlQueryResult<TRow = Record<string, unknown>> {
   readonly rows: readonly TRow[];
@@ -57,6 +58,7 @@ const VALID_ROLES = new Set<PostgresRuntimeRole>([
   "authenticated",
   "coffee_guest_app",
   "coffee_admin_app",
+  "coffee_realtime",
 ]);
 
 const VALID_SETTING_NAME = /^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_.]*$/;

@@ -13,6 +13,7 @@ const canaryEnv = {
   ADMIN_DATABASE_URL: "postgres://canary-admin-db-secret-7733@localhost/dev",
   ADMIN_AUTHORIZED_HOST_EMAIL: "canary-host-6644@example.invalid",
   SUPABASE_SERVICE_ROLE_KEY: "canary-service-role-secret-5500",
+  REALTIME_SIGNING_PRIVATE_KEY_JWK: "canary-realtime-signing-jwk-secret-4400",
 };
 
 // Build workspace packages once, then invoke each app's next build directly (outside Turbo strict env stripping)
