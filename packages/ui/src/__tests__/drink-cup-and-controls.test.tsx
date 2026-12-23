@@ -131,6 +131,9 @@ describe("DrinkCup and DrinkLegend", () => {
     rerender(
       <DrinkCup {...baseProps} iceCubeCount={2} sweetnessGrainBurst={2} />,
     );
+    const sugarGrain = container.querySelector("[data-sugar-grain]");
+    expect(sugarGrain).not.toBeNull();
+    expect(sugarGrain?.parentElement).toHaveClass("bottom-0");
     const cubesAfterSweetness = Array.from(
       container.querySelectorAll("[data-ice-cube]"),
     );

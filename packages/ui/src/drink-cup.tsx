@@ -243,7 +243,7 @@ export function DrinkCup({
       {showSugarGrains ? (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-2 z-10 overflow-hidden"
+          className="pointer-events-none absolute inset-x-0 top-2 bottom-0 z-10 overflow-hidden"
         >
           {Array.from({ length: sweetnessGrainCount }, (_, idx) => (
             <span
