@@ -150,6 +150,7 @@ async function readGuestOrderInTransaction(
        sweetness,
        ice,
        extra_shot,
+       ice_cream,
        status,
        started_at,
        ready_at,
@@ -225,6 +226,7 @@ export async function submitGuestOrder(
       sweetness: item.customization.sweetness,
       ice: item.customization.ice,
       extra_shot: item.customization.extraShot,
+      ice_cream: item.customization.iceCream ?? null,
     })),
   );
 

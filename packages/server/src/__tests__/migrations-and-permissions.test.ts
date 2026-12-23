@@ -52,7 +52,7 @@ describe("E3 database migrations, least-privilege roles, grants & RLS", () => {
     const menu = await getPublicMenuAvailability(disposableDb.anonDb);
     expect(menu.acceptingOrders).toBe(false);
     expect(menu.serviceRevision).toBe(1);
-    expect(menu.drinks).toHaveLength(12);
+    expect(menu.drinks).toHaveLength(13);
     expect(menu.drinks.map((drink) => drink.recipeKey)).toEqual(
       [...DRINK_KEYS].sort(),
     );

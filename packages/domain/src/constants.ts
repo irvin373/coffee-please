@@ -15,6 +15,7 @@ export const DRINK_KEYS = [
   "cold_brew_agua_con_gas",
   "cold_brew_soda_pomelo",
   "cold_brew_jugo_naranja",
+  "viennese_coffee",
 ] as const;
 
 export type DrinkKey = (typeof DRINK_KEYS)[number];

@@ -19,7 +19,10 @@ export interface DrinkMixerSpec {
   readonly sparkling: boolean;
 }
 
+export type IceCreamFlavor = "chocolate" | "vanilla";
+
 export interface DrinkCustomization {
+  iceCream?: IceCreamFlavor;
   sweetness: SweetnessLevel;
   ice: IceLevel;
   extraShot: boolean;
@@ -34,7 +37,7 @@ export interface DrinkRecipe {
   readonly hasMilk: boolean;
   readonly allowsIce: boolean;
   readonly allowsExtraShot: boolean;
-  readonly foamLabelEs: "Espuma" | "Espuma de café";
+  readonly foamLabelEs: "Espuma" | "Espuma de café" | "Helado";
   readonly foamColor: string;
   readonly mixer?: DrinkMixerSpec;
 }
@@ -136,6 +139,18 @@ export const RECIPES: Record<DrinkKey, DrinkRecipe> = {
     allowsIce: false,
     allowsExtraShot: true,
     foamLabelEs: "Espuma",
+    foamColor: DEFAULT_FOAM_COLOR,
+  },
+  viennese_coffee: {
+    key: "viennese_coffee",
+    labelEs: "Café vienés frío",
+    temperature: "cold",
+    group: "cold",
+    baseCumulativeLevels: [60, 60, 100],
+    hasMilk: false,
+    allowsIce: true,
+    allowsExtraShot: false,
+    foamLabelEs: "Helado",
     foamColor: DEFAULT_FOAM_COLOR,
   },
   cold_brew: {
@@ -284,6 +299,10 @@ export function validateDrinkCustomization(
   if (!recipe) {
     return { valid: false, reason: "Receta desconocida." };
   }
+  if (customization.iceCream !== undefined &&
+      (key !== "viennese_coffee" || !["chocolate", "vanilla"].includes(customization.iceCream))) {
+    return { valid: false, reason: "Helado no válido para esta receta." };
+  }
   if (!SWEETNESS_LEVELS.includes(customization.sweetness)) {
     return { valid: false, reason: "Nivel de dulzor no válido." };
   }
@@ -379,6 +398,10 @@ export function formatCustomizationSummaryEs(
 
   if (recipe.allowsExtraShot && customization.extraShot) {
     parts.push("Shot extra");
+  }
+
+  if (key === "viennese_coffee" && customization.iceCream) {
+    parts.push(customization.iceCream === "vanilla" ? "Helado de vainilla" : "Helado de chocolate");
   }
 
   if (recipe.hasMilk) {

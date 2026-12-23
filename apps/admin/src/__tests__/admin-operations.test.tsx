@@ -141,7 +141,7 @@ describe("host operations dashboard", () => {
     const logout = screen.getByRole("button", { name: "Cerrar sesión" });
     expect(logout.closest("form")).toHaveAttribute("action", "/auth/logout");
     expect(logout.closest("form")).toHaveAttribute("method", "post");
-    expect(screen.getAllByRole("button", { name: /Disponibilidad de/ })).toHaveLength(12);
+    expect(screen.getAllByRole("button", { name: /Disponibilidad de/ })).toHaveLength(13);
     expect(screen.getByText("No hay bebidas en la cola.")).toBeInTheDocument();
 
     click("Abrir servicio");

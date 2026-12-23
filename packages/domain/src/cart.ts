@@ -14,6 +14,7 @@ function cloneCustomization(
     sweetness: customization.sweetness,
     ice: customization.ice,
     extraShot: customization.extraShot,
+    ...(customization.iceCream ? { iceCream: customization.iceCream } : {}),
   };
 }
 

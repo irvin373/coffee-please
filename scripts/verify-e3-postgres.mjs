@@ -6,6 +6,8 @@ import {
   cancelGuestOrderItem,
   createPgPoolDatabase,
   getGuestOrder,
+  getHostOrder,
+  listHostOrders,
   loadMigrationSqlFiles,
   setServiceAcceptingOrders,
   submitGuestOrder,
@@ -65,6 +67,40 @@ try {
     setServiceAcceptingOrders(admin, hostConfig, session, { acceptingOrders: true });
   assert.equal((await setOpen({ ...host, email: "wrong@example.test" })).ok, false);
   assert.equal((await setOpen(host)).ok, true);
+
+  for (const flavor of ["chocolate", "vanilla"]) {
+    const submissionKey = `viennese_${flavor}_submission_key`;
+    const input = {
+      pickupName: "Viennese guest", submissionKey,
+      items: [{ recipeKey: "viennese_coffee", customization: {
+        sweetness: "low", ice: "normal", extraShot: false, iceCream: flavor,
+      } }],
+    };
+    const created = await submitGuestOrder(guest, guestConfig, input);
+    assert.ok(created.ok, JSON.stringify(created));
+    assert.equal(created.order.items[0].customization.iceCream, flavor);
+    const retry = await submitGuestOrder(guest, guestConfig, input);
+    assert.ok(retry.ok);
+    assert.equal(retry.created, false);
+    assert.equal(retry.order.items[0].customization.iceCream, flavor);
+    const persisted = await getGuestOrder(guest, guestConfig, {
+      orderId: created.order.id, orderToken: created.orderToken,
+    });
+    assert.ok(persisted.ok);
+    assert.equal(persisted.order.items[0].customization.iceCream, flavor);
+    const hostOrder = await getHostOrder(admin, hostConfig, host, { orderId: created.order.id });
+    assert.ok(hostOrder.ok);
+    assert.equal(hostOrder.order.items[0].customization.iceCream, flavor);
+    const hostOrders = await listHostOrders(admin, hostConfig, host);
+    assert.ok(hostOrders.ok);
+    assert.equal(hostOrders.orders.find((o) => o.id === created.order.id).items[0].customization.iceCream, flavor);
+    const changed = await submitGuestOrder(guest, guestConfig, {
+      ...input, items: [{ ...input.items[0], customization: { ...input.items[0].customization,
+        iceCream: flavor === "chocolate" ? "vanilla" : "chocolate" } }],
+    });
+    assert.equal(changed.ok, false);
+    assert.equal(changed.code, "SUBMISSION_PAYLOAD_CONFLICT");
+  }
 
   const submit = (submissionKey) => submitGuestOrder(guest, guestConfig, {
     pickupName: "Same name", submissionKey,

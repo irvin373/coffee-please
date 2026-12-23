@@ -202,6 +202,7 @@ export function validateOrderCheckoutInput(
         sweetness: item.customization.sweetness,
         ice: item.customization.ice,
         extraShot: item.customization.extraShot,
+        ...(item.customization.iceCream ? { iceCream: item.customization.iceCream } : {}),
       },
     });
   }
@@ -237,6 +238,7 @@ export function serializeCanonicalCheckoutPayload(
       sweetness: item.customization.sweetness,
       ice: item.customization.ice,
       extraShot: item.customization.extraShot,
+      ...(item.customization.iceCream ? { iceCream: item.customization.iceCream } : {}),
     })),
   });
 }

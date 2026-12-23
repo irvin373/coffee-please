@@ -16,8 +16,8 @@ import {
 
 describe("@coffee-please/domain constants", () => {
   it("defines the 12 stable drink keys from docs/stack.md without duplicates", () => {
-    expect(DRINK_KEYS).toHaveLength(12);
-    expect(new Set(DRINK_KEYS).size).toBe(12);
+    expect(DRINK_KEYS).toHaveLength(13);
+    expect(new Set(DRINK_KEYS).size).toBe(13);
     expect(DRINK_KEYS).toEqual([
       "latte",
       "espresso",
@@ -31,6 +31,7 @@ describe("@coffee-please/domain constants", () => {
       "cold_brew_agua_con_gas",
       "cold_brew_soda_pomelo",
       "cold_brew_jugo_naranja",
+      "viennese_coffee",
     ]);
   });
 
