@@ -92,12 +92,13 @@ describe("@coffee-please/domain 12-recipe menu contract", () => {
       "cold_brew_agua_con_gas",
       "cold_brew_soda_pomelo",
       "cold_brew_jugo_naranja",
+      "viennese_coffee",
     ]);
 
     expect(stepRecipeInTemperature("latte", -1)).toBe("flat_white");
     expect(stepRecipeInTemperature("flat_white", 1)).toBe("latte");
-    expect(stepRecipeInTemperature("cold_brew", -1)).toBe("cold_brew_jugo_naranja");
-    expect(stepRecipeInTemperature("cold_brew_jugo_naranja", 1)).toBe("cold_brew");
+    expect(stepRecipeInTemperature("cold_brew", -1)).toBe("viennese_coffee");
+    expect(stepRecipeInTemperature("viennese_coffee", 1)).toBe("cold_brew");
   });
 
   it("provides fresh non-aliased default customizations per recipe temperature", () => {

@@ -188,6 +188,22 @@ describe("guest HTTP boundary", () => {
     expect(server.createPgPoolDatabase).toHaveBeenCalledExactlyOnceWith(config.databaseUrl);
   });
 
+  it("passes Viennese ice cream choices through the checkout boundary", async () => {
+    const prepared = await prepare(write(`${attemptPath}/prepare`, {}), attemptContext);
+    const options = { cookie: requestCookie(prepared) };
+    for (const iceCream of ["chocolate", "vanilla"]) {
+      const choice = { pickupName: "Guest", items: [{
+        recipeKey: "viennese_coffee",
+        customization: { sweetness: "low", ice: "normal", extraShot: false, iceCream },
+      }] };
+      const response = await submit(write(attemptPath, choice, options), attemptContext);
+      expect(response.status).toBe(200);
+      expect(server.submitGuestOrder).toHaveBeenLastCalledWith(
+        db, config, { ...choice, submissionKey: expect.any(String) },
+      );
+    }
+  });
+
   it("returns business conflicts without access cookies or internal error details", async () => {
     const prepared = await prepare(write(`${attemptPath}/prepare`, {}), attemptContext);
     const options = { cookie: requestCookie(prepared) };

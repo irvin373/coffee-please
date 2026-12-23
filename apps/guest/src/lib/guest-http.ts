@@ -199,7 +199,10 @@ function parseCheckout(body: Record<string, unknown>): Omit<GuestSubmitOrderInpu
   const items: unknown[] = body.items;
   if (!items.every((item) =>
     isRecord(item) && Object.keys(item).length === 2 && typeof item.recipeKey === "string" &&
-    isRecord(item.customization) && Object.keys(item.customization).length === 3 &&
+    isRecord(item.customization) &&
+    (Object.keys(item.customization).length === 3 ||
+      (Object.keys(item.customization).length === 4 &&
+       (item.customization.iceCream === "vanilla" || item.customization.iceCream === "chocolate"))) &&
     typeof item.customization.sweetness === "string" && typeof item.customization.ice === "string" &&
     typeof item.customization.extraShot === "boolean"
   )) {

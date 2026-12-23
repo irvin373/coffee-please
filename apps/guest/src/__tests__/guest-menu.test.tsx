@@ -82,6 +82,27 @@ describe("GuestShell E2 interactive menu and local cart", () => {
     expect(screen.getByText("Jugo de naranja 10%")).toBeInTheDocument();
   });
 
+  it("adds Viennese coffee with the selected ice cream to the cart", () => {
+    render(<GuestShell serviceStatus="open" />);
+    fireEvent.click(screen.getByRole("radio", { name: "Frío" }));
+    fireEvent.click(screen.getByRole("button", { name: "Café vienés frío" }));
+    expect(screen.getByText("Helado 40%")).toBeInTheDocument();
+    expect(document.querySelectorAll("[data-ice-cube]")).toHaveLength(0);
+    expect(screen.queryByRole("group", { name: "Hielo" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("ice-cream-scoop")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Chocolate" }));
+    expect(screen.getByTestId("ice-cream-scoop")).toHaveAttribute("data-flavor", "chocolate");
+    expect(screen.getByTestId("ice-cream-scoop")).toHaveAttribute("transform", "translate(0 70)");
+    fireEvent.click(screen.getByRole("radio", { name: "Vainilla" }));
+    expect(screen.getByTestId("ice-cream-scoop")).toHaveAttribute("data-flavor", "vanilla");
+    fireEvent.click(screen.getByRole("radio", { name: "Chocolate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agregar al pedido" }));
+    expect(screen.getByText(/Helado de chocolate/)).toBeInTheDocument();
+    expect(screen.getByTestId("ice-cream-scoop")).toHaveAttribute("data-flavor", "chocolate");
+    expect(screen.getByTestId("ice-cream-scoop")).toHaveAttribute("transform", "translate(0 70)");
+    expect(document.querySelectorAll("[data-ice-cube]")).toHaveLength(0);
+  });
+
   it("edits two copies of the same drink independently in the local cart without mutating sibling items", () => {
     render(<GuestShell serviceStatus="open" />);
 

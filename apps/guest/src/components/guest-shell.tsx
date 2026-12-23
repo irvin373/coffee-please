@@ -317,6 +317,7 @@ export function GuestShell({
       sweetness: target.customization.sweetness,
       ice: target.customization.ice,
       extraShot: target.customization.extraShot,
+      ...(target.customization.iceCream ? { iceCream: target.customization.iceCream } : {}),
     });
     setView("menu");
   }
@@ -472,8 +473,9 @@ export function GuestShell({
                   cumulativeLevels={visualLayers.cumulativeLevels}
                   middleColor={visualLayers.middleColor}
                   foamColor={visualLayers.foamColor}
-                  iceCubeCount={visualLayers.iceCubeCount}
+                  iceCubeCount={selectedKey === "viennese_coffee" ? 0 : visualLayers.iceCubeCount}
                   sparkling={visualLayers.sparkling}
+                  iceCream={customization.iceCream}
                   sweetnessGrainBurst={sweetnessGrainBurst}
                   sweetnessGrainCount={
                     SUGAR_GRAIN_COUNTS[customization.sweetness]
@@ -579,13 +581,30 @@ export function GuestShell({
                 onChange={handleSweetnessChange}
               />
 
-              {recipe.allowsIce ? (
+              {recipe.allowsIce && selectedKey !== "viennese_coffee" ? (
                 <SegmentedRadioGroup
                   name="hielo"
                   legend="Hielo"
                   value={customization.ice}
                   options={ICE_OPTIONS}
                   onChange={handleIceChange}
+                />
+              ) : null}
+
+              {selectedKey === "viennese_coffee" ? (
+                <SegmentedRadioGroup
+                  name="helado"
+                  legend="Helado"
+                  value={customization.iceCream ?? "none"}
+                  options={[
+                    { value: "none", label: "Sin helado" },
+                    { value: "chocolate", label: "Chocolate" },
+                    { value: "vanilla", label: "Vainilla" },
+                  ]}
+                  onChange={(value) => setCustomization((prev) => {
+                    const { iceCream: _iceCream, ...rest } = prev;
+                    return value === "none" ? rest : { ...rest, iceCream: value as "chocolate" | "vanilla" };
+                  })}
                 />
               ) : null}
 
@@ -681,8 +700,9 @@ export function GuestShell({
                           cumulativeLevels={itemLayers.cumulativeLevels}
                           middleColor={itemLayers.middleColor}
                           foamColor={itemLayers.foamColor}
-                          iceCubeCount={itemLayers.iceCubeCount}
+                          iceCubeCount={item.recipeKey === "viennese_coffee" ? 0 : itemLayers.iceCubeCount}
                           sparkling={itemLayers.sparkling}
+                          iceCream={item.customization.iceCream}
                           interactive={false}
                           size="thumb"
                         />

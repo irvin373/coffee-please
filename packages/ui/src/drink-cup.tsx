@@ -24,6 +24,7 @@ export interface DrinkCupProps {
   foamColor: string;
   iceCubeCount: 0 | 2 | 4 | 6;
   sparkling: boolean;
+  iceCream?: "chocolate" | "vanilla";
   sweetnessGrainBurst?: number;
   sweetnessGrainCount?: number;
   interactive?: boolean;
@@ -88,6 +89,7 @@ export function DrinkCup({
   foamColor,
   iceCubeCount,
   sparkling,
+  iceCream,
   sweetnessGrainBurst = 0,
   sweetnessGrainCount = 12,
   interactive = false,
@@ -440,6 +442,19 @@ export function DrinkCup({
               </g>
             );
           })}
+
+          {iceCream ? (
+            <g data-testid="ice-cream-scoop" data-flavor={iceCream} transform="translate(0 70)">
+              <path
+                d="M116 74 C108 68 111 57 120 54 C118 40 130 30 141 32 C148 20 165 24 169 34 C182 31 191 42 188 53 C198 58 199 69 190 75 Z"
+                fill={iceCream === "chocolate" ? "#95512f" : "#fff1c8"}
+                stroke="#563322"
+                strokeWidth="3"
+              />
+              <path d="M124 58 Q129 46 140 46 M157 36 Q169 36 175 46" fill="none" stroke={iceCream === "chocolate" ? "#c78960" : "#ffffff"} strokeWidth="4" strokeLinecap="round" />
+              <path d="M119 74 Q150 83 188 74" fill="none" stroke="#563322" strokeWidth="2" />
+            </g>
+          ) : null}
 
           {!isCold && interactive ? (
             <path

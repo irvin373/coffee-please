@@ -47,6 +47,7 @@ export interface RawOrderItemRow {
   readonly sweetness: SweetnessLevel;
   readonly ice: IceLevel;
   readonly extra_shot: boolean;
+  readonly ice_cream?: "chocolate" | "vanilla" | null;
   readonly status: OrderItemStatus;
   readonly started_at: Date | string | null;
   readonly ready_at: Date | string | null;
@@ -82,6 +83,7 @@ export function mapOrderItemRow(row: RawOrderItemRow): StoredOrderItemView {
       sweetness: row.sweetness,
       ice: row.ice,
       extraShot: Boolean(row.extra_shot),
+      ...(row.ice_cream ? { iceCream: row.ice_cream } : {}),
     },
     status: row.status,
     startedAt: toOptionalIsoUtcString(row.started_at),
